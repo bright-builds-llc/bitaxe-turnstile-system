@@ -42,6 +42,18 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# run-code echoes JavaScript, including the selector for a passing result.
+# Only the status row from the final snapshot is a verdict.
+check_snapshot() {
+  # The CLI can report a command error on stdout while leaving the prior page open.
+  if grep -q '^### Error' "$browser_output"; then
+    return 1
+  fi
+  "$playwright_cli" -s="$session_name" snapshot |
+    tee -a "$browser_output" |
+    grep -E '^[[:space:]]*- status( \[ref=[^]]+\])?: (status )?passed$' >/dev/null
+}
+
 cd "$repository_root"
 # Reuse the caller's build profile instead of forcing a cold fixture rebuild.
 cargo build --quiet --example trusted-consent-browser-fixture
@@ -79,85 +91,55 @@ curl --fail --silent --output /dev/null "http://127.0.0.1:$server_port/"
   --config "$repository_root/.playwright/trusted-consent.config.json" \
   "http://127.0.0.1:$server_port/conformance/bwg-0.1/headless-work-consent-browser.html" \
   >"$browser_output"
-"$playwright_cli" -s="$session_name" snapshot >>"$browser_output"
+# Navigation can finish while the consent harness is still checking IndexedDB.
+"$playwright_cli" -s="$session_name" run-code \
+  --filename "$repository_root/scripts/wait-browser-conformance.mjs" \
+  >>"$browser_output"
+check_snapshot
 
-if ! grep -q 'status.*passed' "$browser_output"; then
-  exit 1
-fi
-
-: >"$browser_output"
 "$playwright_cli" -s="$session_name" run-code \
   --filename "$repository_root/scripts/run-trusted-consent-browser.mjs" \
   >"$browser_output"
-"$playwright_cli" -s="$session_name" snapshot >>"$browser_output"
+check_snapshot
 
-if ! grep -q 'status.*passed' "$browser_output"; then
-  exit 1
-fi
-
-: >"$browser_output"
 "$playwright_cli" -s="$session_name" goto \
   "http://127.0.0.1:$server_port/conformance/bwg-worker-possession-0.2/browser.html" \
   >"$browser_output"
 "$playwright_cli" -s="$session_name" run-code \
   --filename "$repository_root/scripts/wait-browser-conformance.mjs" \
   >>"$browser_output"
-"$playwright_cli" -s="$session_name" snapshot >>"$browser_output"
+check_snapshot
 
-if ! grep -q 'status.*passed' "$browser_output"; then
-  exit 1
-fi
-
-: >"$browser_output"
 "$playwright_cli" -s="$session_name" goto \
   "http://127.0.0.1:$server_port/conformance/bwg-worker-serial-0.2/browser.html" \
   >"$browser_output"
 "$playwright_cli" -s="$session_name" run-code \
   --filename "$repository_root/scripts/wait-browser-conformance.mjs" \
   >>"$browser_output"
-"$playwright_cli" -s="$session_name" snapshot >>"$browser_output"
-
-if ! grep -q 'status.*passed' "$browser_output"; then
-  exit 1
-fi
+check_snapshot
 
 # One browser profile admits one Worker Serial session (Ticket 29).
-: >"$browser_output"
 "$playwright_cli" -s="$session_name" goto \
   "http://127.0.0.1:$server_port/conformance/bwg-worker-serial-0.2/lock-browser.html" \
   >"$browser_output"
 "$playwright_cli" -s="$session_name" run-code \
   --filename "$repository_root/scripts/run-worker-serial-lock-browser.mjs" \
   >>"$browser_output"
-"$playwright_cli" -s="$session_name" snapshot >>"$browser_output"
-
-if ! grep -q 'status passed' "$browser_output"; then
-  exit 1
-fi
+check_snapshot
 
 # Exercise real Chromium trusted input against the qualification-only DOM guard.
-: >"$browser_output"
 "$playwright_cli" -s="$session_name" goto \
   "http://127.0.0.1:$server_port/conformance/bwg-worker-serial-0.2/qualification-gesture-browser.html" \
   >"$browser_output"
 "$playwright_cli" -s="$session_name" run-code \
   --filename "$repository_root/scripts/run-qualification-gesture-browser.mjs" \
   >>"$browser_output"
-"$playwright_cli" -s="$session_name" snapshot >>"$browser_output"
+check_snapshot
 
-if ! grep -q 'status passed' "$browser_output"; then
-  exit 1
-fi
-
-: >"$browser_output"
 "$playwright_cli" -s="$session_name" goto \
   "http://127.0.0.1:$server_port/conformance/bwg-0.1/work-gate-component-browser.html" \
   >"$browser_output"
 "$playwright_cli" -s="$session_name" run-code \
   --filename "$repository_root/scripts/wait-browser-conformance.mjs" \
   >>"$browser_output"
-"$playwright_cli" -s="$session_name" snapshot >>"$browser_output"
-
-if ! grep -q 'status.*passed' "$browser_output"; then
-  exit 1
-fi
+check_snapshot

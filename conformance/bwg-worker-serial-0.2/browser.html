@@ -4,5 +4,5 @@
 <script type="module">
 import{runWorkerSerialBrowserConformance}from"/dist/test-worker-serial/webserial-worker-browser-test-entry.js";
 const output=document.getElementById("result"),details=document.getElementById("details");
-try{await runWorkerSerialBrowserConformance();output.value="passed";output.textContent="passed";output.dataset.status="passed";details.textContent="stream=true possession=true signed_start=true foreground_cleanup=true";}catch{output.textContent="failed";output.dataset.status="failed";details.textContent="serial_conformance_failed";}
+try{await runWorkerSerialBrowserConformance();output.value="passed";output.textContent="passed";output.dataset.status="passed";details.textContent="stream=true possession=true signed_start=true hidden_heartbeats=true page_exit_cleanup=true";}catch{output.textContent="failed";output.dataset.status="failed";details.textContent="serial_conformance_failed";}
 </script></body></html>
