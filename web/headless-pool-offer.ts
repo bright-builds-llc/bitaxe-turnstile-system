@@ -1,3 +1,4 @@
+import { validTlsEndpoint } from "./tls-endpoint";
 import type {
   ApprovedBeneficiaryDisclosure,
   AuthorityTrustInput,
@@ -130,6 +131,12 @@ export async function selectPoolOffer(
   ) {
     throw new Error("selected Bitcoin mainnet address is invalid");
   }
+  if (selection.payoutDestinationType === "bitcoin_regtest_address" &&
+      !validSegwitMainnet(selection.bitcoinMainnetAddress, "bcrt")) throw new Error("invalid regtest payout");
+  const service = maybeOffer.rewardPolicy.maybeServiceDestination;
+  if (maybeOffer.offerId.startsWith("hydrapool_") &&
+      (!service || !(maybeOffer.offerId.startsWith("hydrapool_regtest_")
+         ? validSegwitMainnet(service,"bcrt") : await validMainnetAddress(service)))) throw new Error("invalid service destination");
   return maybeOffer;
 }
 
@@ -143,7 +150,7 @@ function validatePoolOffer(offer: PoolOfferDisclosure): void {
     !offer.payoutRequirements.selectionRequired ||
     !offer.payoutRequirements.ephemeralByDefault ||
     offer.payoutRequirements.acceptedDestinationTypes.join(",") !==
-      "bitcoin_mainnet_address,approved_beneficiary" ||
+      (offer.offerId.startsWith("hydrapool_regtest_") ? "bitcoin_regtest_address" : "bitcoin_mainnet_address,approved_beneficiary") ||
     !validHttpsUrl(offer.privacyTermsUrl) ||
     !validHttpsUrl(offer.operatorTermsUrl) ||
     !validBeneficiaries(offer.payoutRequirements.approvedBeneficiaries)
@@ -220,7 +227,7 @@ function validStratumEndpoint(value: string): boolean {
     const parsed = new URL(value);
     const port = Number.parseInt(parsed.port, 10);
     return (
-      parsed.protocol === "stratum+tcp:" &&
+      (parsed.protocol === "stratum+tcp:" || validTlsEndpoint(value)) &&
       parsed.hostname.length > 0 &&
       parsed.port.length > 0 &&
       Number.isInteger(port) &&
@@ -267,17 +274,18 @@ async function validBase58CheckMainnet(address: string): Promise<boolean> {
   return decoded.slice(21).every((byte, index) => byte === secondDigest[index]);
 }
 
-function validSegwitMainnet(address: string): boolean {
+function validSegwitMainnet(address: string, network = "bc"): boolean {
+  if (address.length > 90) return false;
   if (address !== address.toLowerCase() && address !== address.toUpperCase()) return false;
   const normalized = address.toLowerCase();
   const separator = normalized.lastIndexOf("1");
-  if (normalized.slice(0, separator) !== "bc" || separator < 1) return false;
+  if (normalized.slice(0, separator) !== network || separator < 1) return false;
   const alphabet = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
   const data = [...normalized.slice(separator + 1)].map((character) => alphabet.indexOf(character));
   if (data.length < 7 || data.some((value) => value < 0)) return false;
   const witnessVersion = data[0];
   if (witnessVersion === undefined || witnessVersion > 16) return false;
-  const checksum = bech32Polymod([...bech32Hrp("bc"), ...data]);
+  const checksum = bech32Polymod([...bech32Hrp(network), ...data]);
   if (checksum !== (witnessVersion === 0 ? 1 : 0x2bc830a3)) return false;
   const program = convertBits(data.slice(1, -6), 5, 8);
   if (!program || program.length < 2 || program.length > 40) return false;
@@ -341,6 +349,7 @@ function poolOfferToWire(offer: PoolOfferDisclosure): Record<string, unknown> {
       selected_destination_basis_points: offer.rewardPolicy.selectedDestinationBasisPoints,
       pool_fee_basis_points: offer.rewardPolicy.poolFeeBasisPoints,
       service_fee_basis_points: offer.rewardPolicy.serviceFeeBasisPoints,
+      ...(offer.rewardPolicy.maybeServiceDestination ? { service_destination: offer.rewardPolicy.maybeServiceDestination } : {}),
       accepted_work_creates_revenue_claim:
         offer.rewardPolicy.acceptedWorkCreatesRevenueClaim,
       creates_custodial_balance: offer.rewardPolicy.createsCustodialBalance,

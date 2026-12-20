@@ -22,6 +22,18 @@ impl PoolSelection {
         })
     }
 
+    /// A native regtest destination is accepted only by an explicitly signed regtest offer.
+    pub fn regtest_address(offer_id: String, address: String) -> Result<Self, PoolOfferError> {
+        validate_id(&offer_id)?;
+        if !offer_id.starts_with("hydrapool_regtest_") || !valid_segwit_address(&address, "bcrt") {
+            return Err(PoolOfferError::InvalidPayoutSelection);
+        }
+        Ok(Self {
+            offer_id,
+            payout: PayoutChoice::RegtestAddress { address },
+        })
+    }
+
     /// Selects one beneficiary explicitly approved and disclosed by the offer.
     pub fn approved_beneficiary(
         offer_id: String,
@@ -42,7 +54,9 @@ impl PoolSelection {
     /// Local-only destination or beneficiary identifier shown before Work Consent.
     pub fn payout_destination(&self) -> &str {
         match &self.payout {
-            PayoutChoice::BitcoinAddress { address } => address,
+            PayoutChoice::BitcoinAddress { address } | PayoutChoice::RegtestAddress { address } => {
+                address
+            }
             PayoutChoice::ApprovedBeneficiary { beneficiary_id } => beneficiary_id,
         }
     }
@@ -51,6 +65,7 @@ impl PoolSelection {
     pub fn payout_destination_type(&self) -> &str {
         match &self.payout {
             PayoutChoice::BitcoinAddress { .. } => "bitcoin_mainnet_address",
+            PayoutChoice::RegtestAddress { .. } => "bitcoin_regtest_address",
             PayoutChoice::ApprovedBeneficiary { .. } => "approved_beneficiary",
         }
     }
@@ -78,6 +93,7 @@ impl PoolSelection {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum PayoutChoice {
     BitcoinAddress { address: String },
+    RegtestAddress { address: String },
     ApprovedBeneficiary { beneficiary_id: String },
 }
 
@@ -140,11 +156,11 @@ impl TryFrom<String> for PayoutCommitmentDigest {
     }
 }
 
-fn valid_mainnet_address(value: &str) -> bool {
+pub(super) fn valid_mainnet_address(value: &str) -> bool {
     if value.starts_with('1') || value.starts_with('3') {
         return valid_base58check_mainnet(value);
     }
-    valid_segwit_mainnet(value)
+    valid_segwit_address(value, "bc")
 }
 
 fn valid_base58check_mainnet(value: &str) -> bool {
@@ -176,18 +192,21 @@ fn valid_base58check_mainnet(value: &str) -> bool {
     decoded[21..] == second.as_ref()[..4]
 }
 
-fn valid_segwit_mainnet(value: &str) -> bool {
+pub(super) fn valid_segwit_address(value: &str, hrp: &str) -> bool {
     const CHARSET: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     let lowercase = value.to_ascii_lowercase();
     if value.len() > 90
         || (value != lowercase && value != value.to_ascii_uppercase())
-        || !lowercase.starts_with("bc1")
+        || !lowercase.starts_with(&format!("{hrp}1"))
     {
         return false;
     }
     let Some(separator) = lowercase.rfind('1') else {
         return false;
     };
+    if separator != hrp.len() {
+        return false;
+    }
     let payload = &lowercase[separator + 1..];
     if payload.len() < 7 {
         return false;
@@ -199,7 +218,7 @@ fn valid_segwit_mainnet(value: &str) -> bool {
     let Some(values) = maybe_values else {
         return false;
     };
-    let checksum = bech32_polymod("bc", &values);
+    let checksum = bech32_polymod(hrp, &values);
     let witness_version = values[0];
     if witness_version > 16
         || (witness_version == 0 && checksum != 1)

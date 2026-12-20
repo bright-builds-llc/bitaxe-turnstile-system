@@ -87,6 +87,9 @@ impl PostgresStratumSessionRegistry {
             "bitcoin_mainnet_address" => {
                 PoolSelection::bitcoin_address(offer_id.clone(), destination)
             }
+            "bitcoin_regtest_address" => {
+                PoolSelection::regtest_address(offer_id.clone(), destination)
+            }
             "approved_beneficiary" => {
                 PoolSelection::approved_beneficiary(offer_id.clone(), destination)
             }

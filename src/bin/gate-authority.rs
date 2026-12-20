@@ -66,6 +66,26 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     let signing_seed = env::var("BWG_AUTHORITY_SIGNING_SEED")?;
     let config = authority::Config::new(environment, vec![credential], public_config)?
         .with_signing_key_seed(signing_kid, &signing_seed)?;
+    let config = match env::var("BWG_SPLIT_NETWORK") {
+        Ok(network) => config.with_hydrapool(
+            &network,
+            env::var("BWG_SPLIT_ENDPOINT")?,
+            env::var("BWG_SPLIT_DESTINATION")?,
+            env::var("BWG_SPLIT_BPS")?.parse()?,
+        )?,
+        Err(env::VarError::NotPresent)
+            if [
+                "BWG_SPLIT_ENDPOINT",
+                "BWG_SPLIT_DESTINATION",
+                "BWG_SPLIT_BPS",
+            ]
+            .iter()
+            .all(|key| env::var_os(key).is_none()) =>
+        {
+            config
+        }
+        _ => return Err("incomplete Hydrapool split configuration".into()),
+    };
     let database_url = env::var("BWG_AUTHORITY_DATABASE_URL")?;
     let application = if trusted_consent_enabled {
         let anchors = serde_json::from_str::<Vec<TrustedAttestationAnchorWire>>(&env::var(

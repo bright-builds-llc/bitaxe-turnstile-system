@@ -132,10 +132,11 @@ impl WorkerStratumV1 {
     }
 }
 
-/// Validates a `stratum+tcp://host:port/` endpoint with no user info or query.
+/// Accept legacy TCP or a canonical DNS hostname for certificate-checked Stratum TLS.
 pub fn valid_stratum_endpoint(value: &str) -> bool {
     let Some(authority) = value
         .strip_prefix("stratum+tcp://")
+        .or_else(|| value.strip_prefix("stratum+ssl://"))
         .and_then(|rest| rest.strip_suffix('/'))
     else {
         return false;
@@ -143,6 +144,22 @@ pub fn valid_stratum_endpoint(value: &str) -> bool {
     let Some((host, port)) = authority.rsplit_once(':') else {
         return false;
     };
+    if value.starts_with("stratum+ssl://")
+        && (host.len() > 253
+            || !host
+                .rsplit_once('.')
+                .is_some_and(|(_, label)| label.bytes().any(|byte| byte.is_ascii_lowercase()))
+            || !host.split('.').all(|label| {
+                (1..=63).contains(&label.len())
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|byte| {
+                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'
+                    })
+            }))
+    {
+        return false;
+    }
     !host.is_empty()
         && host
             .bytes()

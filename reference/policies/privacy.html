@@ -21,7 +21,7 @@
       <h2>What is kept, and where</h2>
       <ul>
         <li><strong>A key made for this challenge.</strong> Your browser makes a new key pair for each challenge and keeps the private half in its own storage, where scripts can't read it. The Gate Authority keeps the public half with the challenge. The Reference Service keeps only a fingerprint of it.</li>
-        <li><strong>A random reference for your action.</strong> The Reference Service records the account it created against a random reference, not against your name, email or device.</li>
+        <li><strong>A random reference for your action.</strong> When fleet signup is enabled, the Reference Service sends the action reference and a fingerprint of your browser key to the management service after redemption. Management collects your email for verification, a public passkey credential and, if you pair devices, their public keys and telemetry. It keeps minute averages for 24 hours and optional hourly history for 30 days. Revocation removes the device history.</li>
         <li><strong>Your work.</strong> For each share your miner submits, the Gate Authority and the Pool Adapter keep its difficulty, a fingerprint of it and the time it arrived.</li>
         <li><strong>Your payout address.</strong> The Gate Authority keeps only a one-way commitment to it. The Pool Adapter keeps the address itself while the challenge runs, and it is sent to the pool as the miner's Stratum username, so the pool sees it. The Pool Adapter deletes its copy when the challenge ends, whether it succeeded, was cancelled or expired.</li>
         <li><strong>Your miner's login.</strong> The Pool Adapter gives your miner a generated username and secret for the challenge, and keeps only a keyed check of the secret.</li>

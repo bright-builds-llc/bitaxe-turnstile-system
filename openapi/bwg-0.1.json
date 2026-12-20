@@ -733,7 +733,7 @@
           "mining_pool": { "$ref": "#/components/schemas/OfferComponentIdentity" },
           "pool_adapter": { "$ref": "#/components/schemas/OfferComponentIdentity" },
           "mining_transport": { "const": "stratum_v1" },
-          "endpoint": { "type": "string", "pattern": "^stratum\\+tcp://" },
+          "endpoint": { "type": "string", "pattern": "^stratum\\+(?:tcp|ssl)://" },
           "reward_policy": { "$ref": "#/components/schemas/RewardPolicy" },
           "payout_requirements": { "$ref": "#/components/schemas/PayoutRequirements" },
           "privacy_terms_url": { "type": "string", "format": "uri" },
@@ -764,6 +764,7 @@
           "mode": { "const": "solo_direct_coinbase" },
           "selected_destination_basis_points": { "type": "integer", "minimum": 0, "maximum": 10000 },
           "pool_fee_basis_points": { "type": "integer", "minimum": 0, "maximum": 10000 },
+          "service_destination": { "type": "string", "maxLength": 90 },
           "service_fee_basis_points": { "type": "integer", "minimum": 0, "maximum": 10000 },
           "accepted_work_creates_revenue_claim": { "const": false },
           "creates_custodial_balance": { "const": false },
@@ -782,7 +783,7 @@
           "ephemeral_by_default": { "const": true },
           "accepted_destination_types": {
             "type": "array",
-            "items": { "enum": ["bitcoin_mainnet_address", "approved_beneficiary"] }
+            "items": { "enum": ["bitcoin_mainnet_address", "bitcoin_regtest_address", "approved_beneficiary"] }
           },
           "approved_beneficiaries": {
             "type": "array",
@@ -910,7 +911,7 @@
         "required": ["pool_offer_id", "payout_destination_type", "payout_destination"],
         "properties": {
           "pool_offer_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
-          "payout_destination_type": { "enum": ["bitcoin_mainnet_address", "approved_beneficiary"] },
+          "payout_destination_type": { "enum": ["bitcoin_mainnet_address", "bitcoin_regtest_address", "approved_beneficiary"] },
           "payout_destination": { "type": "string", "minLength": 1, "maxLength": 256 }
         }
       },
@@ -947,7 +948,7 @@
             "additionalProperties": false,
             "required": ["endpoint", "username", "password"],
             "properties": {
-              "endpoint": { "type": "string", "pattern": "^stratum\\+tcp://[A-Za-z0-9.-]+:[1-9][0-9]*/$" },
+              "endpoint": { "type": "string", "pattern": "^stratum\\+(?:tcp|ssl)://[A-Za-z0-9.-]+:[1-9][0-9]*/$" },
               "username": { "type": "string" },
               "password": { "type": "string" }
             }

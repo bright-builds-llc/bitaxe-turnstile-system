@@ -1,3 +1,4 @@
+import { validTlsEndpoint } from "./tls-endpoint";
 import { serialRecord } from "./worker-serial";
 import { isWorkerV2Stratum, parseWorkerV2Stratum, type WorkerV2Stratum } from "./worker-v2-stratum";
 import { parseWorkerSoakAllowance, validSoakShape, type WorkerSoakAllowance } from "./worker-soak-allowance";
@@ -438,7 +439,7 @@ function validStratumEndpoint(value: string): boolean {
   try {
     const endpoint = new URL(value);
     return (
-      endpoint.protocol === "stratum+tcp:" &&
+      (endpoint.protocol === "stratum+tcp:" || validTlsEndpoint(value)) &&
       endpoint.hostname.length > 0 &&
       endpoint.username.length === 0 &&
       endpoint.password.length === 0 &&

@@ -186,3 +186,22 @@ fn issuer_label_with_a_url_is_rejected() {
         Err(WorkLeaseAuthorizationError::InvalidIssuer)
     ));
 }
+
+#[test]
+fn tls_endpoints_require_canonical_dns_and_nonzero_port() {
+    // Arrange
+    let valid = "stratum+ssl://regtest.bitaxe.brightbuildsllc.us:3334/";
+    // Act
+    let accepted = super::valid_stratum_endpoint(valid);
+    // Assert
+    assert!(accepted);
+    assert!(!super::valid_stratum_endpoint(
+        "stratum+ssl://127.0.0.1:3334/"
+    ));
+    assert!(!super::valid_stratum_endpoint(
+        "stratum+ssl://miner.test:03334/"
+    ));
+    assert!(!super::valid_stratum_endpoint(
+        "stratum+ssl://Miner.test:3334/"
+    ));
+}

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use ring::digest;
+use fingerprint::{digest_hex, global_share_digest};
 use serde_json::Value;
 
 use crate::progress::{
@@ -11,8 +11,10 @@ use crate::progress::{
 mod credentials;
 mod delivery;
 mod error;
+mod fingerprint;
 pub mod governance_cli;
 mod jobs;
+mod payout_check;
 mod pool_selection;
 mod postgres;
 pub mod process;
@@ -121,6 +123,7 @@ pub enum StratumProxyAction {
 
 /// Stateful standard Stratum V1 transcript with a persistence-before-acknowledgement interface.
 pub struct StratumSession {
+    maybe_split: Option<payout_check::Split>,
     config: StratumSessionConfig,
     authorized: bool,
     maybe_current_target: Option<[u8; 32]>,
@@ -181,6 +184,7 @@ impl StratumSession {
         Ok(Self {
             config,
             authorized: false,
+            maybe_split: None,
             maybe_current_target: None,
             jobs: RetainedJobs::default(),
             outstanding_requests: HashMap::new(),
@@ -401,6 +405,17 @@ impl StratumSession {
                             .maybe_current_target
                             .ok_or(StratumV1Error::TargetRequired)?,
                     };
+                    if let Some(split) = &self.maybe_split {
+                        split.check(
+                            &job,
+                            self.maybe_extranonce1
+                                .as_deref()
+                                .ok_or(StratumV1Error::InvalidFrame)?,
+                            self.maybe_extranonce2_size
+                                .ok_or(StratumV1Error::InvalidFrame)?,
+                        )?;
+                        tracing::info!(job_id=%job_id,"Signed split outputs verified");
+                    }
                     self.jobs.retain(job_id, job);
                     return Ok(vec![StratumProxyAction::RelayJob {
                         job_id: job_id.to_owned(),
@@ -588,28 +603,6 @@ fn rewrite_upstream_identity(
         *second = Value::String(secret.to_owned());
     }
     serde_json::to_string(&Value::Object(rewritten)).map_err(|_| StratumV1Error::InvalidFrame)
-}
-
-fn digest_hex(domain: &[u8], session_id: &str, request: &str) -> String {
-    let mut input = domain.to_vec();
-    input.extend_from_slice(session_id.as_bytes());
-    input.push(0);
-    input.extend_from_slice(request.as_bytes());
-    digest::digest(&digest::SHA256, &input)
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-fn global_share_digest(header: &[u8; 80]) -> String {
-    let mut input = b"BWG/0.1 Stratum share fingerprint\0".to_vec();
-    input.extend_from_slice(header);
-    digest::digest(&digest::SHA256, &input)
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 pub use credentials::{

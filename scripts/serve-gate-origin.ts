@@ -158,6 +158,7 @@ if (import.meta.main) {
           headers: { "content-type": "text/html; charset=utf-8" },
         });
       }
+      if (url.pathname === "/reference/signup-bridge.js") return await bundleFile(BUNDLE_PREFIX + "signup-bridge.js");
       if (url.pathname.startsWith(BUNDLE_PREFIX)) return await bundleFile(url.pathname);
       return new Response("not found", { status: 404 });
     },

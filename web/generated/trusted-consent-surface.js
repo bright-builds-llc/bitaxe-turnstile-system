@@ -1,3 +1,12 @@
+// web/tls-endpoint.ts
+function validTlsEndpoint(value) {
+  const maybeMatch = /^stratum\+ssl:\/\/([a-z0-9.-]{1,253}):([1-9][0-9]{0,4})\/$/u.exec(value);
+  if (!maybeMatch || maybeMatch[0] !== value || Number(maybeMatch[2]) > 65535)
+    return false;
+  const labels = maybeMatch[1].split(".");
+  return labels.length >= 2 && /[a-z]/u.test(labels.at(-1)) && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label));
+}
+
 // web/headless-values.ts
 function canonicalJson(value) {
   if (Array.isArray(value))
@@ -81,7 +90,7 @@ function maybeMaterialReplacementDigest(value, trustedConfirmationRequired) {
   return value;
 }
 function validatePoolOffer(offer) {
-  if (offer.offerId.length === 0 || !validComponent(offer.miningPool) || !validComponent(offer.poolAdapter) || offer.miningTransport !== "stratum_v1" || !validStratumEndpoint(offer.endpoint) || !offer.payoutRequirements.selectionRequired || !offer.payoutRequirements.ephemeralByDefault || offer.payoutRequirements.acceptedDestinationTypes.join(",") !== "bitcoin_mainnet_address,approved_beneficiary" || !validHttpsUrl(offer.privacyTermsUrl) || !validHttpsUrl(offer.operatorTermsUrl) || !validBeneficiaries(offer.payoutRequirements.approvedBeneficiaries)) {
+  if (offer.offerId.length === 0 || !validComponent(offer.miningPool) || !validComponent(offer.poolAdapter) || offer.miningTransport !== "stratum_v1" || !validStratumEndpoint(offer.endpoint) || !offer.payoutRequirements.selectionRequired || !offer.payoutRequirements.ephemeralByDefault || offer.payoutRequirements.acceptedDestinationTypes.join(",") !== (offer.offerId.startsWith("hydrapool_regtest_") ? "bitcoin_regtest_address" : "bitcoin_mainnet_address,approved_beneficiary") || !validHttpsUrl(offer.privacyTermsUrl) || !validHttpsUrl(offer.operatorTermsUrl) || !validBeneficiaries(offer.payoutRequirements.approvedBeneficiaries)) {
     throw new Error("Pool Offer is invalid");
   }
   const rewardTotal = offer.rewardPolicy.selectedDestinationBasisPoints + offer.rewardPolicy.poolFeeBasisPoints + offer.rewardPolicy.serviceFeeBasisPoints;
@@ -119,7 +128,7 @@ function validStratumEndpoint(value) {
   try {
     const parsed = new URL(value);
     const port = Number.parseInt(parsed.port, 10);
-    return parsed.protocol === "stratum+tcp:" && parsed.hostname.length > 0 && parsed.port.length > 0 && Number.isInteger(port) && port >= 1 && port <= 65535 && parsed.username.length === 0 && parsed.password.length === 0;
+    return (parsed.protocol === "stratum+tcp:" || validTlsEndpoint(value)) && parsed.hostname.length > 0 && parsed.port.length > 0 && Number.isInteger(port) && port >= 1 && port <= 65535 && parsed.username.length === 0 && parsed.password.length === 0;
   } catch (error) {
     if (error instanceof TypeError)
       return false;
@@ -138,6 +147,7 @@ function poolOfferToWire(offer) {
       selected_destination_basis_points: offer.rewardPolicy.selectedDestinationBasisPoints,
       pool_fee_basis_points: offer.rewardPolicy.poolFeeBasisPoints,
       service_fee_basis_points: offer.rewardPolicy.serviceFeeBasisPoints,
+      ...offer.rewardPolicy.maybeServiceDestination ? { service_destination: offer.rewardPolicy.maybeServiceDestination } : {},
       accepted_work_creates_revenue_claim: offer.rewardPolicy.acceptedWorkCreatesRevenueClaim,
       creates_custodial_balance: offer.rewardPolicy.createsCustodialBalance,
       network_valid_result: offer.rewardPolicy.networkValidResult
@@ -316,6 +326,7 @@ function normalizeOffer(value) {
     miningTransport: exactString(offer.mining_transport, "stratum_v1", "mining transport"),
     endpoint: requiredString(offer.endpoint, "Pool endpoint"),
     rewardPolicy: {
+      ...typeof reward.service_destination === "string" ? { maybeServiceDestination: reward.service_destination } : {},
       mode: exactString(reward.mode, "solo_direct_coinbase", "reward mode"),
       selectedDestinationBasisPoints: requiredNumber(reward.selected_destination_basis_points, "selected destination basis points"),
       poolFeeBasisPoints: requiredNumber(reward.pool_fee_basis_points, "pool fee basis points"),
@@ -483,6 +494,8 @@ function exactBoolean(value, expected, label) {
   return expected;
 }
 function acceptedDestinationTypes(value) {
+  if (Array.isArray(value) && value.length === 1 && value[0] === "bitcoin_regtest_address")
+    return ["bitcoin_regtest_address"];
   if (!Array.isArray(value) || value.length !== 2 || value[0] !== "bitcoin_mainnet_address" || value[1] !== "approved_beneficiary") {
     throw new Error("accepted destination types are invalid");
   }

@@ -217,7 +217,7 @@ fn decode_fixed_hex<const SIZE: usize>(value: &str) -> Result<[u8; SIZE], Stratu
         .map_err(|_| StratumV1Error::InvalidFrame)
 }
 
-fn decode_hex(value: &str) -> Result<Vec<u8>, StratumV1Error> {
+pub(super) fn decode_hex(value: &str) -> Result<Vec<u8>, StratumV1Error> {
     if value.is_empty() || !value.len().is_multiple_of(2) {
         return Err(StratumV1Error::InvalidFrame);
     }

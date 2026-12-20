@@ -47,6 +47,7 @@ export type RewardPolicyDisclosure = {
   selectedDestinationBasisPoints: number;
   poolFeeBasisPoints: number;
   serviceFeeBasisPoints: number;
+  maybeServiceDestination?: string;
   acceptedWorkCreatesRevenueClaim: false;
   createsCustodialBalance: false;
   networkValidResult: "direct_coinbase_payout";
@@ -57,6 +58,7 @@ export type PayoutRequirementsDisclosure = {
   ephemeralByDefault: true;
   acceptedDestinationTypes: readonly (
     | "bitcoin_mainnet_address"
+    | "bitcoin_regtest_address"
     | "approved_beneficiary"
   )[];
   approvedBeneficiaries: readonly ApprovedBeneficiaryDisclosure[];
@@ -94,7 +96,7 @@ export type AuthorityTrustInput = {
 export type PoolSelectionInput =
   | {
       poolOfferId: string;
-      payoutDestinationType: "bitcoin_mainnet_address";
+      payoutDestinationType: "bitcoin_mainnet_address" | "bitcoin_regtest_address";
       bitcoinMainnetAddress: string;
     }
   | {

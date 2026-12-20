@@ -417,7 +417,8 @@ function renderDisclosure(root: HTMLElement, disclosure: WorkConsentDisclosure):
     `${basisPoints(disclosure.rewardPolicy.selectedDestinationBasisPoints)} to the selected destination`,
   );
   text(root, "[data-field=pool-fee]", basisPoints(disclosure.rewardPolicy.poolFeeBasisPoints));
-  text(root, "[data-field=service-fee]", basisPoints(disclosure.rewardPolicy.serviceFeeBasisPoints));
+  const service = disclosure.rewardPolicy.maybeServiceDestination;
+  text(root, "[data-field=service-fee]", basisPoints(disclosure.rewardPolicy.serviceFeeBasisPoints) + (service ? " to " + service + " (rounded down to whole sats)" : ""));
   text(root, "[data-field=network-result]", "Network-valid work pays by direct coinbase");
   text(
     root,

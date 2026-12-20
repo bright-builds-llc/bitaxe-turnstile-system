@@ -31,6 +31,9 @@ Bun.serve({
     const url = new URL(request.url);
     if (authorityPaths.test(url.pathname)) return await forward(gate, request, url);
     if (referencePaths.test(url.pathname)) return await forward(reference, request, url);
+    const management = process.env.BWG_REHEARSAL_MANAGEMENT_BASE;
+    if (management && /^\/(?:signup$|assets\/|api\/(?!internal))/u.test(url.pathname)) return forward(management,request,url);
+    if (url.pathname === "/reference/signup-bridge.js") return staticFile("/dist/reference-page/signup-bridge.js");
     if (url.pathname === "/rehearsal-config") {
       return new Response(config, { headers: { "content-type": "application/json" } });
     }

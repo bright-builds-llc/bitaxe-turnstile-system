@@ -196,6 +196,7 @@ pub struct Config {
     authentication_throttle: AuthenticationThrottle,
     authority_keys: AuthorityKeySet,
     maybe_signer: Option<AuthoritySigningKey>,
+    maybe_split_offer: Option<crate::pool_offer::PoolOffer>,
     work_session_url_template: String,
 }
 
@@ -234,6 +235,7 @@ impl Config {
             authentication_throttle: AuthenticationThrottle::default(),
             authority_keys,
             maybe_signer: None,
+            maybe_split_offer: None,
             work_session_url_template,
         })
     }
@@ -280,6 +282,25 @@ impl Config {
         )
     }
 
+    /// Select a versioned offer for a single deployment. Existing signed challenges are unchanged.
+    pub fn with_hydrapool(
+        mut self,
+        network: &str,
+        endpoint: String,
+        service: String,
+        bps: u16,
+    ) -> Result<Self, PoolOfferError> {
+        self.maybe_split_offer = Some(crate::pool_offer::split_offer(
+            self.descriptor.privacy_url(),
+            self.descriptor.terms_url(),
+            network,
+            endpoint,
+            service,
+            bps,
+        )?);
+        Ok(self)
+    }
+
     fn signed_pool_offers(
         &self,
         challenge_id: &str,
@@ -289,6 +310,17 @@ impl Config {
             .maybe_signer
             .as_ref()
             .ok_or(PoolOfferError::SigningUnavailable)?;
+        if let Some(offer) = &self.maybe_split_offer {
+            return crate::pool_offer::signed_pool_offers(
+                signer,
+                self.descriptor.issuer(),
+                challenge_id,
+                action_policy,
+                vec![offer.clone()],
+                action_policy.requires_trusted_confirmation(),
+                None,
+            );
+        }
         signed_default_pool_offers(
             signer,
             self.descriptor.issuer(),

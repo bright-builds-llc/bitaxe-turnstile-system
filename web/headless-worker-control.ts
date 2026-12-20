@@ -38,6 +38,7 @@ export async function startWorkerController(
   maybeGrant: void | WorkerLeaseGrant,
   expectedChallengeId: string,
   transport: HeadlessTransport,
+  maybeEndpoint?: string,
 ): Promise<void> {
   if (!maybeController) return;
   if (!maybeGrant) {
@@ -45,6 +46,7 @@ export async function startWorkerController(
     throw new Error("Authority transport did not return a Worker Lease");
   }
   try {
+    if (maybeEndpoint && maybeGrant.stratum.endpoint !== maybeEndpoint) throw new Error("Lease endpoint differs from signed Pool Offer");
     if (maybeGrant.challengeId !== expectedChallengeId) {
       throw new Error("Worker Lease does not match the active Work Challenge");
     }

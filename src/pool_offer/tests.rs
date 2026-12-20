@@ -239,3 +239,31 @@ fn signed_offer_shape_rejects_a_non_compact_signature() -> Result<(), PoolOfferE
     ));
     Ok(())
 }
+
+#[test]
+fn split_offer_binds_service_rate_network_and_endpoint() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let make = |rate| {
+        super::split_offer(
+            "https://a.example/privacy",
+            "https://a.example/terms",
+            "mainnet",
+            "stratum+ssl://pool.example:3334/".to_owned(),
+            "1BoatSLRHtKNngkdXEeobR76b53LETtpyT".to_owned(),
+            rate,
+        )
+    };
+    // Act
+    let first = make(210)?;
+    let revised = make(150)?;
+    // Assert
+    assert_ne!(first.offer_id(), revised.offer_id());
+    assert_eq!(
+        first.reward_policy().selected_destination_basis_points(),
+        9790
+    );
+    assert_eq!(first.reward_policy().pool_fee_basis_points(), 0);
+    assert_eq!(first.reward_policy().service_fee_basis_points(), 210);
+    assert!(make(10_000).is_err());
+    Ok(())
+}

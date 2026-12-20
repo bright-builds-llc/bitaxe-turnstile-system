@@ -16,6 +16,9 @@ const MAXIMUM_ID_LENGTH: usize = 128;
 const MAXIMUM_LABEL_LENGTH: usize = 256;
 
 mod classification;
+mod construction;
+use construction::default_pool_offer;
+pub(crate) use construction::split_offer;
 mod replacement;
 mod selection;
 #[cfg(test)]
@@ -90,6 +93,12 @@ pub struct RewardPolicy {
     selected_destination_basis_points: u16,
     pool_fee_basis_points: u16,
     service_fee_basis_points: u16,
+    #[serde(
+        default,
+        rename = "service_destination",
+        skip_serializing_if = "Option::is_none"
+    )]
+    maybe_service_destination: Option<String>,
     accepted_work_creates_revenue_claim: bool,
     creates_custodial_balance: bool,
     network_valid_result: String,
@@ -213,8 +222,9 @@ impl PayoutRequirements {
     fn validate(&self) -> Result<(), PoolOfferError> {
         if !self.selection_required
             || !self.ephemeral_by_default
-            || self.accepted_destination_types
+            || (self.accepted_destination_types
                 != ["bitcoin_mainnet_address", "approved_beneficiary"]
+                && self.accepted_destination_types != ["bitcoin_regtest_address"])
         {
             return Err(PoolOfferError::InvalidPayoutRequirements);
         }
@@ -293,6 +303,24 @@ impl PoolOffer {
         if self.mining_transport != "stratum_v1" || !valid_stratum_endpoint(&self.endpoint) {
             return Err(PoolOfferError::InvalidPoolOffer);
         }
+        let regtest =
+            self.payout_requirements.accepted_destination_types == ["bitcoin_regtest_address"];
+        if regtest != self.offer_id.starts_with("hydrapool_regtest_") {
+            return Err(PoolOfferError::InvalidPayoutRequirements);
+        }
+        if let Some(destination) = &self.reward_policy.maybe_service_destination {
+            if self.reward_policy.service_fee_basis_points == 0
+                || !(if regtest {
+                    selection::valid_segwit_address(destination, "bcrt")
+                } else {
+                    selection::valid_mainnet_address(destination)
+                })
+            {
+                return Err(PoolOfferError::InvalidRewardPolicy);
+            }
+        } else if self.offer_id.starts_with("hydrapool_") {
+            return Err(PoolOfferError::InvalidRewardPolicy);
+        }
         self.reward_policy.validate()?;
         self.payout_requirements.validate()?;
         Ok(())
@@ -303,6 +331,9 @@ impl PoolOffer {
             return false;
         }
         match &selection.payout {
+            PayoutChoice::RegtestAddress { .. } => {
+                self.payout_requirements.accepted_destination_types == ["bitcoin_regtest_address"]
+            }
             PayoutChoice::BitcoinAddress { .. } => self
                 .payout_requirements
                 .accepted_destination_types
@@ -448,58 +479,6 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
-fn default_pool_offer(
-    privacy_terms_url: &str,
-    operator_terms_url: &str,
-) -> Result<PoolOffer, PoolOfferError> {
-    let offer = PoolOffer {
-        offer_id: "pool_offer_hydra_solo_v1".to_owned(),
-        mining_pool: OfferComponentIdentity {
-            component_id: "p2poolv2_hydra".to_owned(),
-            display_name: "Hydra / P2Pool v2".to_owned(),
-            version: "v0.12.0+8eca024bde6c2de74620dce2f9cc7fb9a544c5c0".to_owned(),
-            source_url: HttpsUrl::try_from(
-                "https://github.com/p2poolv2/p2poolv2/tree/8eca024bde6c2de74620dce2f9cc7fb9a544c5c0"
-                    .to_owned(),
-            )?,
-            license: "AGPL-3.0-or-later".to_owned(),
-        },
-        pool_adapter: OfferComponentIdentity {
-            component_id: "bwg_reference_stratum_adapter".to_owned(),
-            display_name: "BWG Reference Stratum V1 Adapter".to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-            source_url: HttpsUrl::try_from(
-                "https://github.com/bright-builds-llc/bitaxe-turnstile-system".to_owned(),
-            )?,
-            license: "MIT".to_owned(),
-        },
-        mining_transport: "stratum_v1".to_owned(),
-        endpoint: "stratum+tcp://pool.example:3333/".to_owned(),
-        reward_policy: RewardPolicy {
-            mode: "solo_direct_coinbase".to_owned(),
-            selected_destination_basis_points: 10_000,
-            pool_fee_basis_points: 0,
-            service_fee_basis_points: 0,
-            accepted_work_creates_revenue_claim: false,
-            creates_custodial_balance: false,
-            network_valid_result: "direct_coinbase_payout".to_owned(),
-        },
-        payout_requirements: PayoutRequirements {
-            selection_required: true,
-            ephemeral_by_default: true,
-            accepted_destination_types: vec![
-                "bitcoin_mainnet_address".to_owned(),
-                "approved_beneficiary".to_owned(),
-            ],
-            approved_beneficiaries: Vec::new(),
-        },
-        privacy_terms_url: HttpsUrl::try_from(privacy_terms_url.to_owned())?,
-        operator_terms_url: HttpsUrl::try_from(operator_terms_url.to_owned())?,
-    };
-    offer.validate()?;
-    Ok(offer)
-}
-
 fn validate_claims(claims: &PoolOfferSetClaims) -> Result<(), PoolOfferError> {
     if HttpsUrl::try_from(claims.iss.clone()).is_err()
         || ChallengeId::try_from(claims.challenge_id.clone()).is_err()
@@ -553,7 +532,8 @@ fn valid_stratum_endpoint(value: &str) -> bool {
     let Ok(url) = Url::parse(value) else {
         return false;
     };
-    url.scheme() == "stratum+tcp"
+    (url.scheme() == "stratum+tcp"
+        || crate::work_lease_authorization::valid_stratum_endpoint(value))
         && url.host().is_some()
         && url.port().is_some()
         && url.username().is_empty()

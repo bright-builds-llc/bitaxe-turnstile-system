@@ -33,6 +33,7 @@ pub(crate) struct ValidatedRedemption<'a> {
 }
 
 pub(crate) struct ClaimedAction {
+    pub claimant_jkt: String,
     pub redemption_id: String,
     pub action_reference: String,
     pub attempt_number: u32,

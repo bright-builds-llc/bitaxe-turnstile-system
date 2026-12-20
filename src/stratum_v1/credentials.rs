@@ -28,7 +28,10 @@ impl StratumUpstreamAuthorization {
         secret: String,
     ) -> Result<Self, StratumV1Error> {
         validate_upstream_authorization(selection.payout_destination(), &secret)?;
-        if selection.payout_destination_type() != "bitcoin_mainnet_address" {
+        if !matches!(
+            selection.payout_destination_type(),
+            "bitcoin_mainnet_address" | "bitcoin_regtest_address"
+        ) {
             return Err(StratumV1Error::InvalidSessionConfig);
         }
         if selection.offer_id() != retained_selection.pool_offer_id()
@@ -42,6 +45,10 @@ impl StratumUpstreamAuthorization {
             username: selection.payout_destination().to_owned(),
             secret,
         })
+    }
+
+    pub(super) fn offer_id(&self) -> &str {
+        self.selection.pool_offer_id()
     }
 
     pub fn payout_commitment(&self) -> &str {

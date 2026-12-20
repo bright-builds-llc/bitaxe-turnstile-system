@@ -168,6 +168,7 @@ function normalizeOffer(value: unknown): PoolOfferDisclosure {
     miningTransport: exactString(offer.mining_transport, "stratum_v1", "mining transport"),
     endpoint: requiredString(offer.endpoint, "Pool endpoint"),
     rewardPolicy: {
+      ...(typeof reward.service_destination === "string" ? { maybeServiceDestination: reward.service_destination } : {}),
       mode: exactString(reward.mode, "solo_direct_coinbase", "reward mode"),
       selectedDestinationBasisPoints: requiredNumber(
         reward.selected_destination_basis_points,
@@ -397,7 +398,8 @@ function exactBoolean<const TValue extends boolean>(
 
 function acceptedDestinationTypes(
   value: unknown,
-): readonly ["bitcoin_mainnet_address", "approved_beneficiary"] {
+): readonly ["bitcoin_mainnet_address", "approved_beneficiary"] | readonly ["bitcoin_regtest_address"] {
+  if (Array.isArray(value) && value.length===1 && value[0]==="bitcoin_regtest_address") return ["bitcoin_regtest_address"];
   if (
     !Array.isArray(value) ||
     value.length !== 2 ||

@@ -128,6 +128,31 @@ impl Config {
         self.redemption_url.as_str()
     }
 
+    /// Deliver the redeemed action to the private management listener.
+    pub fn with_signup_grants(
+        mut self,
+        url: String,
+        secret: String,
+    ) -> Result<Self, ReferenceConfigError> {
+        let endpoint = AuthorityEndpointUrl::try_from(url)
+            .map_err(|_| ReferenceConfigError::InvalidAuthorityEndpoint)?;
+        if secret.len() < 32 || !secret.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(ReferenceConfigError::InvalidServiceSecret);
+        }
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(5))
+            .no_proxy()
+            .build()
+            .map_err(|_| ReferenceConfigError::InvalidAuthorityEndpoint)?;
+        self.maybe_account_creation_executor = Some(AccountCreationExecutor::Signup {
+            endpoint,
+            secret,
+            client,
+        });
+        Ok(self)
+    }
+
     /// Enables the reference account-creation executor for runnable deployments.
     pub fn with_account_creation_executor(mut self) -> Self {
         self.maybe_account_creation_executor = Some(AccountCreationExecutor::Succeed);
@@ -395,6 +420,11 @@ pub enum ReferenceConfigError {
 
 #[derive(Clone)]
 pub(crate) enum AccountCreationExecutor {
+    Signup {
+        endpoint: AuthorityEndpointUrl,
+        secret: String,
+        client: reqwest::Client,
+    },
     Succeed,
     Fail(String),
 }

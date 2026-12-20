@@ -202,6 +202,12 @@ impl StratumTcpProxy {
                 )?;
             }
             let mut session = StratumSession::new(session_config)?;
+            if let Some(authorization) = &maybe_upstream {
+                session.maybe_split = super::payout_check::Split::for_session(
+                    authorization.offer_id(),
+                    authorization.username(),
+                )?;
+            }
             if let Some((configure, configured)) = &maybe_configure {
                 let _ = session.worker_frame(configure, now)?;
                 let _ = session.upstream_frame(configured, now)?;

@@ -29,6 +29,7 @@ if (!configElement?.textContent || !gate || !payout || !connect || !status || !u
   throw new Error("reference page markup is incomplete");
 }
 const deployment = JSON.parse(configElement.textContent) as DeploymentConfig;
+connect.hidden = deployment.workers.length === 0;
 connect.addEventListener("click", () => {
   connect.disabled = true;
   status.textContent = "Connecting";

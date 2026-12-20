@@ -18,6 +18,7 @@ import {
   type WorkChallengeInput,
   type WorkerDisclosure,
 } from "./headless-client";
+import { waitForSignup } from "./signup-bridge";
 import { prepareClaimantIdentity } from "./headless-key";
 import { createStandardStratumWorker, type StandardStratumWorker } from "./headless-standard-worker";
 import type { WebSerialWorkerControllerInput } from "./webserial-worker-controller";
@@ -26,6 +27,7 @@ import { SerialFailure } from "./worker-serial-errors";
 export type ReferencePageConfig = {
   /** The one origin serving the page, the Authority and the Reference Relying Service. */
   origin: string;
+  maybeManagementSignup?: boolean;
   authorityTrust: AuthorityTrustInput;
   workers: readonly WorkerDisclosure[];
   /** The standard Stratum V1 Worker this deployment offers beside the Bitaxe, if any. */
@@ -128,7 +130,7 @@ async function prepareChallenge(
   const offers = poolOffers(descriptor);
   const selection = {
     poolOfferId: offers.offers[0]?.offerId ?? "",
-    payoutDestinationType: "bitcoin_mainnet_address" as const,
+    payoutDestinationType: offers.offers[0]?.offerId.startsWith("hydrapool_regtest_") ? "bitcoin_regtest_address" as const : "bitcoin_mainnet_address" as const,
     bitcoinMainnetAddress: payoutAddress,
   };
   return {
@@ -158,13 +160,22 @@ async function startGate(
   const { config } = input;
   const { transport, selection, actionReference } = prepared;
   await transport.selectPool(selection);
+  if (config.maybeManagementSignup || config.origin.startsWith("https://gate.rehearsal.test:")) {
+    sessionStorage.setItem("bwg.signup." + actionReference, prepared.clientInput.claimantIdentity.keyId());
+  }
   input.gate.configure({
     loadSession: async () => ({
       client,
       compatibleWorkerAvailable: true,
       redeem: async () => {
         try {
-          return await redeem(config.origin, transport, actionReference, notify);
+          const result = await redeem(config.origin, transport, actionReference, notify);
+          if (config.maybeManagementSignup) {
+            await waitForSignup(prepared.clientInput.claimantIdentity, actionReference);
+            await client.close();
+            location.assign("/signup?actionReference=" + encodeURIComponent(actionReference));
+          }
+          return result;
         } finally {
           // A Gate Pass exists only once restoration is confirmed, so the port can go back to other tools.
           client.close().then(
@@ -236,6 +247,7 @@ function poolOffer(offer: Json): PoolOfferDisclosure {
     miningTransport: stringField(offer, "mining_transport") as "stratum_v1",
     endpoint: stringField(offer, "endpoint"),
     rewardPolicy: {
+      ...(typeof reward.service_destination === "string" ? { maybeServiceDestination: reward.service_destination } : {}),
       mode: stringField(reward, "mode") as "solo_direct_coinbase",
       selectedDestinationBasisPoints: Number(reward.selected_destination_basis_points),
       poolFeeBasisPoints: Number(reward.pool_fee_basis_points),

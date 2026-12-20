@@ -41,8 +41,10 @@ test("the privacy page promises no deletion it can't keep", () => {
   expect(privacy).not.toContain("automatically deleted");
 });
 
-test("the terms page says the Gate doesn't verify the pool's block reward", () => {
+test("the terms distinguish the legacy promise from split job checks", () => {
   // Assert
+  expect(terms).toContain("one service fee");
+  expect(terms).toContain("The adapter checks the split in each job");
   expect(terms).toContain("the Gate doesn't verify the pool's block template");
 });
 

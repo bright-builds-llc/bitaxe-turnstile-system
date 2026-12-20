@@ -298,6 +298,7 @@ export async function createHeadlessClient(input: HeadlessClientInput): Promise<
           maybeGrant,
           snapshot.challenge.challengeId,
           snapshot.transport,
+          selectedOffer.offerId.startsWith("hydrapool_") ? selectedOffer.endpoint : undefined,
         );
       } catch (error) {
         // Once the Authority has started, a failure has paused it again (or never got a lease).
@@ -348,6 +349,7 @@ export async function createHeadlessClient(input: HeadlessClientInput): Promise<
           maybeGrant,
           snapshot.challenge.challengeId,
           snapshot.transport,
+          selectedOffer.offerId.startsWith("hydrapool_") ? selectedOffer.endpoint : undefined,
         );
       } catch (error) {
         settleControl("resuming", activeLifecycle("paused"));
@@ -535,7 +537,7 @@ function restoredLifecycle(input: HeadlessClientInput): LifecycleEvent {
 }
 
 function payoutDestination(selection: PoolSelectionInput): string {
-  return selection.payoutDestinationType === "bitcoin_mainnet_address"
+  return selection.payoutDestinationType !== "approved_beneficiary"
     ? selection.bitcoinMainnetAddress
     : selection.beneficiaryId;
 }

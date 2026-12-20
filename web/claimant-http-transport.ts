@@ -65,7 +65,7 @@ export function createClaimantHttpTransport(input: ClaimantHttpTransportInput): 
       await workSession("pool-selection", {
         pool_offer_id: selection.poolOfferId,
         payout_destination_type: selection.payoutDestinationType,
-        payout_destination: selection.payoutDestinationType === "bitcoin_mainnet_address"
+        payout_destination: selection.payoutDestinationType !== "approved_beneficiary"
           ? selection.bitcoinMainnetAddress
           : selection.beneficiaryId,
       });
@@ -134,7 +134,7 @@ export function createClaimantHttpTransport(input: ClaimantHttpTransportInput): 
   };
 }
 
-async function signClaimantJwt(
+export async function signClaimantJwt(
   identity: PreparedClaimantIdentity,
   type: string,
   payload: Record<string, unknown>,

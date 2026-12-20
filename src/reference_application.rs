@@ -156,36 +156,67 @@ impl ReferenceApplication {
             return Ok(ActionProcessingOutcome::NoWork);
         };
         let maybe_executor = self.config.maybe_account_creation_executor().cloned();
-        match maybe_executor {
+        let maybe_failure = match maybe_executor {
             None => return Err(ReferenceApplicationError::ExecutionUnavailable),
-            Some(AccountCreationExecutor::Fail(error_class)) => {
-                let completed_at = current_unix_seconds()?;
-                if execution_failure_decision(&action.retryable_error_classes, &error_class)
-                    == ExecutionFailureDecision::Retry
-                {
-                    let retry_at = completed_at
-                        .checked_add(1)
-                        .ok_or(ReferenceApplicationError::TimeOverflow)?;
-                    self.repository
-                        .schedule_action_retry(worker_id.as_str(), &action, retry_at)
-                        .await?;
-                    return Ok(ActionProcessingOutcome::RetryScheduled {
-                        redemption_id: action.redemption_id,
-                    });
+            Some(AccountCreationExecutor::Succeed) => None,
+            Some(AccountCreationExecutor::Fail(error_class)) => Some(error_class),
+            Some(AccountCreationExecutor::Signup {
+                endpoint,
+                secret,
+                client,
+            }) => {
+                let response = client
+                    .post(endpoint.as_str())
+                    .bearer_auth(secret)
+                    .header("Idempotency-Key", &action.action_reference)
+                    .json(&serde_json::json!({
+                        "actionReference": action.action_reference,
+                        "claimantKeyThumbprint": action.claimant_jkt,
+                    }))
+                    .send()
+                    .await;
+                match response {
+                    Ok(reply) if reply.status().is_success() => {
+                        let body = reply.json::<serde_json::Value>().await;
+                        (!matches!(body, Ok(value) if value["accepted"] == true))
+                            .then(|| "transient".to_owned())
+                    }
+                    Ok(reply)
+                        if reply.status().is_client_error()
+                            && !matches!(reply.status().as_u16(), 408 | 429) =>
+                    {
+                        Some("grant_rejected".to_owned())
+                    }
+                    _ => Some("transient".to_owned()),
                 }
+            }
+        };
+        if let Some(error_class) = maybe_failure {
+            let completed_at = current_unix_seconds()?;
+            if execution_failure_decision(&action.retryable_error_classes, &error_class)
+                == ExecutionFailureDecision::Retry
+            {
+                let retry_at = completed_at
+                    .checked_add(1)
+                    .ok_or(ReferenceApplicationError::TimeOverflow)?;
                 self.repository
-                    .fail_claimed_action(
-                        worker_id.as_str(),
-                        &action,
-                        "action_execution_failed",
-                        completed_at,
-                    )
+                    .schedule_action_retry(worker_id.as_str(), &action, retry_at)
                     .await?;
-                return Ok(ActionProcessingOutcome::Failed {
+                return Ok(ActionProcessingOutcome::RetryScheduled {
                     redemption_id: action.redemption_id,
                 });
             }
-            Some(AccountCreationExecutor::Succeed) => {}
+            self.repository
+                .fail_claimed_action(
+                    worker_id.as_str(),
+                    &action,
+                    "action_execution_failed",
+                    completed_at,
+                )
+                .await?;
+            return Ok(ActionProcessingOutcome::Failed {
+                redemption_id: action.redemption_id,
+            });
         }
         let completed_at = current_unix_seconds()?;
         let record = self

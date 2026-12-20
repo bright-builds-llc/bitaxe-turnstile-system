@@ -130,6 +130,7 @@ message RecordPoolSelectionRequest {
   oneof payout {
     string bitcoin_mainnet_address = 4;
     string approved_beneficiary_id = 5;
+    string bitcoin_regtest_address = 8;
   }
   uint64 challenge_expires_at_unix_seconds = 6;
   uint64 now_unix_seconds = 7;

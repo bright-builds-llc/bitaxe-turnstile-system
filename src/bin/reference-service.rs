@@ -30,6 +30,11 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         trusted_authority,
     )?
     .with_account_creation_executor();
+    match (env::var("BWG_GRANT_URL"), env::var("BWG_GRANT_SECRET")) {
+        (Ok(url), Ok(secret)) => config = config.with_signup_grants(url, secret)?,
+        (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) => {}
+        _ => return Err("configure both BWG_GRANT_URL and BWG_GRANT_SECRET".into()),
+    }
     let maybe_window = env::var("BWG_OUTCOME_LOOKUP_WINDOW_SECONDS").ok();
     if let Some(window) = maybe_window {
         config = config.with_outcome_lookup_window_seconds(window.parse()?)?;

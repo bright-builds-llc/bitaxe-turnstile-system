@@ -174,6 +174,7 @@ pub(super) fn pool_selection_to_wire(
     let destination = intake.selection.payout_destination().to_owned();
     let payout = match intake.selection.payout_destination_type() {
         "bitcoin_mainnet_address" => Payout::BitcoinMainnetAddress(destination),
+        "bitcoin_regtest_address" => Payout::BitcoinRegtestAddress(destination),
         _ => Payout::ApprovedBeneficiaryId(destination),
     };
     proto::RecordPoolSelectionRequest {
@@ -193,6 +194,9 @@ pub(super) fn pool_selection_from_wire(
     let selection = match request.payout {
         Some(Payout::BitcoinMainnetAddress(address)) => {
             PoolSelection::bitcoin_address(request.pool_offer_id, address)
+        }
+        Some(Payout::BitcoinRegtestAddress(address)) => {
+            PoolSelection::regtest_address(request.pool_offer_id, address)
         }
         Some(Payout::ApprovedBeneficiaryId(beneficiary)) => {
             PoolSelection::approved_beneficiary(request.pool_offer_id, beneficiary)

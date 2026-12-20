@@ -259,6 +259,7 @@ impl ReferenceRepository for PostgresReferenceRepository {
             .execute(&mut *transaction)
             .await?;
         let action = ClaimedAction {
+            claimant_jkt: row.try_get("claimant_jkt")?,
             redemption_id,
             action_reference: row.try_get("action_reference")?,
             attempt_number: u32::try_from(attempt_number)

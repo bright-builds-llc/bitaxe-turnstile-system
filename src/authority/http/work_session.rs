@@ -88,6 +88,9 @@ async fn select_pool(
         "bitcoin_mainnet_address" => {
             PoolSelection::bitcoin_address(request.pool_offer_id, request.payout_destination)
         }
+        "bitcoin_regtest_address" => {
+            PoolSelection::regtest_address(request.pool_offer_id, request.payout_destination)
+        }
         "approved_beneficiary" => {
             PoolSelection::approved_beneficiary(request.pool_offer_id, request.payout_destination)
         }

@@ -37,6 +37,10 @@ fi
 # shellcheck source=scripts/hydra-regtest-stack.sh
 source "$repo_root/scripts/hydra-regtest-stack.sh"
 
+# shellcheck source=scripts/split-rehearsal.sh
+source "$repo_root/scripts/split-rehearsal.sh"
+management_pid=""
+management_base=""
 harness_pid=""
 authority_pid=""
 adapter_pid=""
@@ -59,6 +63,7 @@ cleanup() {
   set +e
   "$playwright_cli" -s="$session_name" close >/dev/null 2>&1
   stop_process "$chrome_pid"
+  stop_process "$management_pid"
   stop_process "$server_pid"
   stop_process "$reference_pid"
   stop_process "$adapter_pid"
@@ -104,9 +109,13 @@ wait_for_first_line() {
 for required in bun openssl; do
   require_command "$required"
 done
-prepare_pinned_stack
-start_regtest_stack
-start_hydra
+if [[ -n "${BWG_REHEARSAL_HYDRAPOOL:-}" ]]; then
+  start_split_pool
+else
+  prepare_pinned_stack
+  start_regtest_stack
+  start_hydra
+fi
 
 cd "$repo_root"
 bun run build:browser >"$integration_root/build.log" 2>&1
@@ -145,6 +154,14 @@ start_binary() {
   done < <(jq -j --arg key "$key" '.env[$key] | to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$composition")
   env "${binary_env[@]}" RUST_LOG=info "target/debug/$binary" >"$integration_root/$binary.log" 2>&1 &
 }
+if [[ -n "${BWG_REHEARSAL_HYDRAPOOL:-}" ]]; then
+  composition=$(jq -c --arg service "$service_address" --arg endpoint "stratum+tcp://127.0.0.1:$proxy_port/" '.env.gateAuthority += {BWG_SPLIT_NETWORK:"regtest",BWG_SPLIT_BPS:"210",BWG_SPLIT_DESTINATION:$service,BWG_SPLIT_ENDPOINT:$endpoint}
+    | .env.poolAdapter += {BWG_SPLIT_NETWORK:"regtest",BWG_SPLIT_BPS:"210",BWG_SPLIT_DESTINATION:$service}' <<<"$composition")
+fi
+if [[ -n "${BWG_REHEARSAL_MANAGEMENT:-}" ]]; then
+  start_management
+  composition=$(jq -c --arg url "$management_base/api/internal/grants" --arg secret "$grant_secret" '.env.referenceService += {BWG_GRANT_URL:$url, BWG_GRANT_SECRET:$secret}' <<<"$composition")
+fi
 start_binary gate-authority gateAuthority
 authority_pid=$!
 wait_for_port "$gate_port"
@@ -162,7 +179,7 @@ rehearsal_config=$(jq -c --arg payout "$payout_address" --arg mode "$mode" \
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=gate.rehearsal.test" \
   -keyout "$integration_root/front-key.pem" -out "$integration_root/front-cert.pem" \
   >/dev/null 2>&1
-BWG_REHEARSAL_GATE="http://127.0.0.1:$gate_port" \
+BWG_REHEARSAL_MANAGEMENT_BASE="$management_base" BWG_REHEARSAL_GATE="http://127.0.0.1:$gate_port" \
   BWG_REHEARSAL_REFERENCE="http://127.0.0.1:$reference_port" \
   BWG_REHEARSAL_FRONT_PORT="$front_port" \
   BWG_REHEARSAL_CONFIG_JSON="$rehearsal_config" \
@@ -246,11 +263,18 @@ fi
 "$playwright_cli" -s="$session_name" run-code \
   --filename "$repo_root/scripts/run-production-path-rehearsal.mjs" \
   >>"$integration_root/browser.log"
-if ! grep -q 'rehearsal: passed' "$integration_root/browser.log"; then
+if ! grep -q '^"rehearsal: passed' "$integration_root/browser.log"; then
   printf 'Production-path rehearsal did not pass\n' >&2
   exit 1
 fi
 # `run-code` prints the runner's result as a JSON string; print the evidence object.
 sed -n 's/.*rehearsal: evidence \(.*\)"$/\1/p' "$integration_root/browser.log" | sed 's/\\"/"/g'
+if [[ -n "${BWG_REHEARSAL_HYDRAPOOL:-}" ]]; then
+  verified=$(grep -c 'Signed split outputs verified' "$integration_root/pool-adapter.log")
+  relayed=$(grep -c 'Stratum job relayed' "$integration_root/pool-adapter.log")
+  [[ "$verified" -eq "$relayed" && "$relayed" -gt 0 ]]
+  printf 'verified %s split jobs at the adapter\n' "$verified"
+fi
 check_job_admissions
+if [[ -n "$management_pid" ]]; then check_management_signup; fi
 printf 'Production-path rehearsal passed\n'
