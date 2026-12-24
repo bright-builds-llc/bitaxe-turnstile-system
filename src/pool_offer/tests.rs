@@ -267,3 +267,42 @@ fn split_offer_binds_service_rate_network_and_endpoint() -> Result<(), Box<dyn s
     assert!(make(10_000).is_err());
     Ok(())
 }
+
+#[test]
+fn renewal_denies_plaintext_wrong_fee_and_other_network_offers() -> Result<(), PoolOfferError> {
+    // Arrange
+    let claims = |offer| PoolOfferSetClaims {
+        iss: "https://authority.example".to_owned(),
+        challenge_id: "challenge_regtest".to_owned(),
+        action_policy: ActionPolicy::SUBSCRIPTION_RENEWAL_V1.to_owned(),
+        offers: vec![offer],
+        trusted_confirmation_required: false,
+        material_replacement_digest_sha256: None,
+        bwg_version: "BWG/0.1".to_owned(),
+    };
+    let make = |endpoint: &str, rate| {
+        super::split_offer(
+            "https://a.example/privacy",
+            "https://a.example/terms",
+            "regtest",
+            endpoint.to_owned(),
+            "bcrt1qe2qaq0e8qlp425pxytrakala7725dynwhknufr".to_owned(),
+            rate,
+        )
+    };
+    let tls = "stratum+ssl://pool.example:3334/";
+    let altered = [
+        make("stratum+tcp://127.0.0.1:3334/", 210)?,
+        make(tls, 211)?,
+        offer()?,
+    ];
+
+    // Act
+    let valid = validate_claims(&claims(make(tls, 210)?));
+    let refused = altered.map(|offer| validate_claims(&claims(offer)));
+
+    // Assert
+    assert!(valid.is_ok());
+    assert!(refused.iter().all(Result::is_err));
+    Ok(())
+}

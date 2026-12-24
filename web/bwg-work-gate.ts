@@ -378,6 +378,8 @@ function updateView(root: HTMLElement, state: ViewState): void {
 }
 
 function renderDisclosure(root: HTMLElement, disclosure: WorkConsentDisclosure): void {
+  const renewal = disclosure.actionPolicy === "subscription_renewal_v1";
+  text(root, "#bwg-title", renewal ? "Renew all paired miners for 30 days" : "Confirm account creation with useful work");
   text(root, "[data-field=work]", disclosure.expectedHashes);
   text(root, "[data-field=bits]", disclosure.equivalentBinaryZeroWork.toFixed(2));
   text(
@@ -419,7 +421,7 @@ function renderDisclosure(root: HTMLElement, disclosure: WorkConsentDisclosure):
   text(root, "[data-field=pool-fee]", basisPoints(disclosure.rewardPolicy.poolFeeBasisPoints));
   const service = disclosure.rewardPolicy.maybeServiceDestination;
   text(root, "[data-field=service-fee]", basisPoints(disclosure.rewardPolicy.serviceFeeBasisPoints) + (service ? " to " + service + " (rounded down to whole sats)" : ""));
-  text(root, "[data-field=network-result]", "Network-valid work pays by direct coinbase");
+  text(root, "[data-field=network-result]", renewal ? "Isolated regtest only. No block submission or payout." : "Network-valid work pays by direct coinbase");
   text(
     root,
     "[data-field=revenue-claim]",

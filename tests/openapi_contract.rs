@@ -29,6 +29,10 @@ fn openapi_contract_covers_the_complete_pass_and_outcome_journey()
             "/account-creation/challenge",
             "/account-creation/outcomes/{action_reference}",
             "/account-creation/redeem",
+            "/subscription-renewal/challenge",
+            "/subscription-renewal/status",
+            "/subscription-renewal/outcomes/{action_reference}",
+            "/subscription-renewal/redeem",
             "/v0/challenges",
             "/v0/challenges/{challenge_id}/events",
             "/v0/challenges/{challenge_id}/gate-pass",
@@ -49,6 +53,9 @@ fn openapi_contract_covers_the_complete_pass_and_outcome_journey()
         ])
     );
     for schema in [
+        "RenewalIntent",
+        "RenewalDelivery",
+        "RenewalStatus",
         "GatePassClaims",
         "ClaimantIssuanceProofClaims",
         "DpopClaims",

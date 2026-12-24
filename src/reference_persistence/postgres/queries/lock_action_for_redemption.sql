@@ -1,5 +1,8 @@
 SELECT
     claimant_jkt,
+    created_at_unix_seconds,
+    renewal_challenge_id,
+    renewal_closed,
     protected_action_type,
     action_policy,
     execution_timeout_seconds,

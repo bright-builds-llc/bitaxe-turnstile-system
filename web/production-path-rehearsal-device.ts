@@ -379,6 +379,10 @@ function fakeDevicePort(miner: RehearsalMiner, log: RehearsalDeviceLog, timing: 
         },
       });
       maybeHeartbeat = setInterval(() => {
+        // Serial liveness cannot extend a signed lease while the Authority is unavailable.
+        if (maybeLease && now() >= maybeLease.startedAt + maybeLease.durationMilliseconds) {
+          void stopMining("lease_expired");
+        }
         if (admitted) void send("heartbeat", {});
       }, HEARTBEAT_MILLISECONDS);
     },

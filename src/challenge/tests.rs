@@ -355,3 +355,57 @@ fn valid_descriptor_json() -> Value {
         "protocol_version": "BWG/0.1"
     })
 }
+
+#[test]
+fn renewal_has_its_own_fixed_work_and_pass_windows() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../conformance/bwg-0.1/subscription-renewal-v1.json"
+    ))?;
+    let mut command = valid_command()?;
+    let policy = ActionPolicy::SubscriptionRenewalV1;
+    command.action_policy = policy;
+
+    // Act
+    let descriptor = issue_challenge(command, "challenge_subscription".to_owned(), 1_000)?;
+    let serialized = serde_json::to_value(descriptor)?;
+
+    // Assert
+    assert_eq!(serialized["action_policy"], fixture["request"]["policyId"]);
+    assert_eq!(
+        serialized["work_requirement"]["expected_hashes"],
+        fixture["expected_hashes"]
+    );
+    assert_eq!(
+        fixture["protected_action_type"],
+        policy.protected_action_type().id()
+    );
+    assert_eq!(
+        fixture["challenge_ttl_seconds"],
+        policy.challenge_ttl_seconds()
+    );
+    assert_eq!(
+        fixture["pass_ttl_seconds"],
+        crate::lifecycle::GATE_PASS_TTL_SECONDS
+    );
+    Ok(())
+}
+
+#[test]
+fn renewal_cannot_use_signup_overrides() -> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let mut command = valid_command()?;
+    command.action_policy = ActionPolicy::SubscriptionRenewalV1;
+    command.maybe_work_requirement_override = Some(WorkRequirementOverride::expected_hashes(
+        ActionPolicy::AccountCreationStandardV1
+            .default_expected_hashes()
+            .to_string(),
+    )?);
+
+    // Act
+    let result = issue_challenge(command, "challenge_subscription".to_owned(), 1_000);
+
+    // Assert
+    assert_eq!(result, Err(ChallengeError::OverrideNotPermitted));
+    Ok(())
+}

@@ -2,6 +2,8 @@ SELECT
     intent.redemption_id,
     intent.attempt_count,
     record.action_reference,
+    record.action_policy,
+    record.accepted_at_unix_seconds,
     record.claimant_jkt,
     action.retryable_error_classes
 FROM relying_service.action_execution_intents AS intent

@@ -48,7 +48,7 @@ impl AuthorityPublicConfig {
         Ok(config)
     }
 
-    pub(crate) fn descriptor(&self) -> AuthorityDescriptor {
+    pub(crate) fn descriptor(&self, renewal_enabled: bool) -> AuthorityDescriptor {
         let base_url = self.public_base_url.as_str().trim_end_matches('/');
         AuthorityDescriptor(AuthorityDescriptorFields {
             issuer: self.issuer.as_str().to_owned(),
@@ -100,6 +100,7 @@ impl AuthorityPublicConfig {
             },
             policies: ActionPolicy::ALL
                 .into_iter()
+                .filter(|policy| renewal_enabled || *policy != ActionPolicy::SubscriptionRenewalV1)
                 .map(ActionPolicyDescriptor::from)
                 .collect(),
             source: SourceDescriptor {

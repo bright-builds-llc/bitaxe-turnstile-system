@@ -85,5 +85,5 @@ fn valid_descriptor_json() -> Result<Value, Box<dyn std::error::Error>> {
         "https://authority.example/privacy",
         "https://authority.example/terms",
     )?;
-    Ok(serde_json::to_value(config.descriptor())?)
+    Ok(serde_json::to_value(config.descriptor(true))?)
 }

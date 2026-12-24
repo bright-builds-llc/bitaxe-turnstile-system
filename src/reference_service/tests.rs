@@ -213,3 +213,26 @@ fn trusted_authority() -> Result<TrustedAuthority, Box<dyn std::error::Error>> {
         authority_key_wires()?,
     )?)
 }
+
+#[test]
+fn renewal_does_not_send_grant_credentials_to_a_second_origin()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Arrange
+    let config = reference_config()?.with_signup_grants(
+        "http://127.0.0.1:3101/api/internal/grants".to_owned(),
+        VALID_SECRET.to_owned(),
+    )?;
+
+    // Act
+    let result = config.with_regtest_renewals(
+        "http://127.0.0.1:3102/api/internal/renewals".to_owned(),
+        true,
+    );
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(ReferenceConfigError::InvalidAuthorityEndpoint)
+    ));
+    Ok(())
+}

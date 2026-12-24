@@ -593,3 +593,25 @@ async fn spawn_http(router: Router) -> Result<String, std::io::Error> {
 
     Ok(format!("http://{address}"))
 }
+
+#[test]
+fn renewal_scope_is_refused_for_production_credentials() {
+    // Arrange
+    let policies = vec![ActionPolicy::SubscriptionRenewalV1];
+
+    // Act
+    let result = ServiceCredential::new(
+        CLIENT_ID,
+        SERVICE_SECRET,
+        DeploymentEnvironment::Production,
+        "https://relying.example".to_owned(),
+        vec!["https://app.example".to_owned()],
+        policies,
+    );
+
+    // Assert
+    assert!(matches!(
+        result,
+        Err(AuthorityConfigError::InvalidEnvironment)
+    ));
+}

@@ -88,10 +88,12 @@ pub enum ProtectedActionOutcome {
     Failed { reason: String },
 }
 
-/// Safe successful result for the reference account-creation action.
+/// The renewal result contains no account identifier or service dates.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-pub struct ProtectedActionResult {
-    pub account_id: String,
+#[serde(untagged, deny_unknown_fields)]
+pub enum ProtectedActionResult {
+    AccountCreated { account_id: String },
+    SubscriptionRenewed { subscription_renewed: bool },
 }
 
 #[derive(Clone)]
@@ -133,6 +135,9 @@ impl RedemptionService {
         now: u64,
     ) -> Result<RedemptionRecord, RedemptionError> {
         let gate_pass = verify_gate_pass(&request.gate_pass, &self.trusted_keys)?;
+        if gate_pass.protected_action_type() != "account_creation" {
+            return Err(RedemptionError::WrongActionReference);
+        }
         let dpop = verify_dpop(&request.dpop_proof, &request.gate_pass)?;
         validate_redemption_binding(RedemptionBindingInput {
             trusted_issuer: &self.trusted_issuer,
@@ -168,7 +173,7 @@ impl RedemptionService {
             action_reference: request.action_reference,
             accepted_at_unix_seconds: now,
             outcome: ProtectedActionOutcome::Succeeded {
-                result: ProtectedActionResult {
+                result: ProtectedActionResult::AccountCreated {
                     account_id: format!("account_{}", Uuid::new_v4().simple()),
                 },
             },

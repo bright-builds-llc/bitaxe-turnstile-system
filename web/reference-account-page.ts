@@ -18,6 +18,7 @@ import {
   type WorkChallengeInput,
   type WorkerDisclosure,
 } from "./headless-client";
+import { confirmRenewal, relayProgress, renewalResult, RENEWAL_POLICY } from "./renewal-bridge";
 import { waitForSignup } from "./signup-bridge";
 import { prepareClaimantIdentity } from "./headless-key";
 import { createStandardStratumWorker, type StandardStratumWorker } from "./headless-standard-worker";
@@ -28,6 +29,7 @@ export type ReferencePageConfig = {
   /** The one origin serving the page, the Authority and the Reference Relying Service. */
   origin: string;
   maybeManagementSignup?: boolean;
+  maybeManagementRenewal?: boolean;
   authorityTrust: AuthorityTrustInput;
   workers: readonly WorkerDisclosure[];
   /** The standard Stratum V1 Worker this deployment offers beside the Bitaxe, if any. */
@@ -113,9 +115,9 @@ async function prepareChallenge(
   notify: (event: ReferencePageEvent) => void,
 ): Promise<PreparedChallenge> {
   const identity = await prepareClaimantIdentity({ maybeIssuanceWindowSeconds: 300 });
-  const descriptor = await postJson(`${config.origin}/account-creation/challenge`, {
-    claimant_key: identity.claimantKey(),
-  });
+  const descriptor = config.maybeManagementRenewal
+    ? await postJson(config.origin + "/api/renewals", { claimantKey: JSON.parse(identity.claimantKey()) })
+    : await postJson(config.origin + "/account-creation/challenge", { claimant_key: identity.claimantKey() });
   const challenge = challengeInput(descriptor);
   notify({
     type: "challenge_created",
@@ -128,6 +130,15 @@ async function prepareChallenge(
     claimantIdentity: identity,
   });
   const offers = poolOffers(descriptor);
+  if (config.maybeManagementRenewal) {
+    await confirmRenewal(stringField(descriptor, "action_reference"), descriptor.relying_service_audience,
+      challenge.actionPolicy, challenge.expectedHashes, offers.offers);
+    if (payoutAddress === offers.offers[0]?.rewardPolicy.maybeServiceDestination) {
+      throw new Error("Choose a distinct regtest destination");
+    }
+  } else if (challenge.actionPolicy === RENEWAL_POLICY) {
+    throw new Error("Renewal work cannot authorize signup");
+  }
   const selection = {
     poolOfferId: offers.offers[0]?.offerId ?? "",
     payoutDestinationType: offers.offers[0]?.offerId.startsWith("hydrapool_regtest_") ? "bitcoin_regtest_address" as const : "bitcoin_mainnet_address" as const,
@@ -160,7 +171,8 @@ async function startGate(
   const { config } = input;
   const { transport, selection, actionReference } = prepared;
   await transport.selectPool(selection);
-  if (config.maybeManagementSignup || config.origin.startsWith("https://gate.rehearsal.test:")) {
+  if (config.maybeManagementRenewal) relayProgress(client, actionReference);
+  if (!config.maybeManagementRenewal && (config.maybeManagementSignup || config.origin.startsWith("https://gate.rehearsal.test:"))) {
     sessionStorage.setItem("bwg.signup." + actionReference, prepared.clientInput.claimantIdentity.keyId());
   }
   input.gate.configure({
@@ -169,6 +181,9 @@ async function startGate(
       compatibleWorkerAvailable: true,
       redeem: async () => {
         try {
+          if (config.maybeManagementRenewal) {
+            return await redeem(config.origin, transport, actionReference, notify, true);
+          }
           const result = await redeem(config.origin, transport, actionReference, notify);
           if (config.maybeManagementSignup) {
             await waitForSignup(prepared.clientInput.claimantIdentity, actionReference);
@@ -197,15 +212,26 @@ async function redeem(
   transport: ClaimantHttpTransport,
   actionReference: string,
   notify: (event: ReferencePageEvent) => void,
+  renewal = false,
 ): Promise<{ message: string }> {
   const gatePass = await transport.gatePass();
-  const redemptionUrl = `${origin}/account-creation/redeem`;
+  const redemptionUrl = origin + (renewal ? "/subscription-renewal/redeem" : "/account-creation/redeem");
   const dpopProof = await transport.gatePassDpopProof(gatePass, { method: "POST", url: redemptionUrl });
-  const response = await fetch(redemptionUrl, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ gate_pass: gatePass, dpop_proof: dpopProof, action_reference: actionReference }),
-  });
+  let response: Response;
+  try {
+    response = await fetch(redemptionUrl, {
+      method: "POST",
+      redirect: "error",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gate_pass: gatePass, dpop_proof: dpopProof, action_reference: actionReference }),
+    });
+  } catch (error) {
+    if (renewal) return renewalResult(actionReference);
+    throw error;
+  }
+  // Chrome can retry a POST after a dropped response. Even a rejected replay may
+  // follow a successful consumption, so reconcile only this owner's exact intent.
+  if (renewal) return renewalResult(actionReference, response.status);
   const body: unknown = await response.json();
   notify({ type: "redeemed", status: response.status, body });
   if (!response.ok) throw new Error(`Gate Pass redemption failed: ${response.status}`);
@@ -286,10 +312,15 @@ function component(value: Json): PoolOfferDisclosure["miningPool"] {
 
 async function postJson(url: string, body: unknown): Promise<Json> {
   const response = await fetch(url, {
+    redirect: "error",
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
+  if (!response.ok && url.endsWith("/api/renewals")) {
+    throw new Error(response.status === 409 ? "Check your pending renewal in your fleet." :
+      "Could not start renewal. Return to your fleet and confirm your passkey.");
+  }
   if (!response.ok) throw new Error(`${url} failed: ${response.status}`);
   return record(await response.json(), url);
 }

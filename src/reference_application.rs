@@ -6,7 +6,7 @@ use std::{
 use thiserror::Error;
 
 use crate::{
-    challenge::ActionPolicy,
+    challenge::{ActionPolicy, ProtectedActionType},
     crypto_profile::{
         AuthorityJwk, AuthorityKeySet, CryptoProfileError, P256PublicJwk, P256PublicJwkWire,
         p256_jwk_thumbprint, verify_dpop, verify_gate_pass, verify_outcome_proof,
@@ -19,7 +19,7 @@ use crate::{
         NewProtectedAction, PostgresReferenceRepository, ReferencePersistenceError,
         ReferenceRepository, ValidatedRedemption,
     },
-    reference_service::{AccountCreationExecutor, Config},
+    reference_service::{AccountCreationExecutor, Config, RenewalDelivery, RenewalStatus},
 };
 
 const ACTION_EXECUTION_TIMEOUT_SECONDS: u64 = 5 * 60;
@@ -68,13 +68,13 @@ impl ReferenceApplication {
         action_reference: &str,
         claimant_key: &str,
         now: u64,
+        policy: ActionPolicy,
     ) -> Result<(), ReferenceApplicationError> {
         let claimant_wire = serde_json::from_str::<P256PublicJwkWire>(claimant_key)
             .map_err(|_| ReferenceApplicationError::InvalidClaimantKey)?;
         let claimant_key = P256PublicJwk::try_from(claimant_wire)
             .map_err(|_| ReferenceApplicationError::InvalidClaimantKey)?;
         let claimant_jkt = p256_jwk_thumbprint(&claimant_key);
-        let policy = ActionPolicy::AccountCreationStandardV1;
         self.repository
             .insert_protected_action(NewProtectedAction {
                 audience: self.config.relying_service_audience(),
@@ -91,18 +91,47 @@ impl ReferenceApplication {
         Ok(())
     }
 
+    pub(crate) async fn bind_renewal(
+        &self,
+        reference: &str,
+        challenge_id: &str,
+    ) -> Result<(), ReferenceApplicationError> {
+        Ok(self
+            .repository
+            .bind_renewal(
+                self.config.relying_service_audience(),
+                reference,
+                challenge_id,
+            )
+            .await?)
+    }
+
+    pub(crate) async fn renewal_status(
+        &self,
+        reference: &str,
+    ) -> Result<RenewalStatus, ReferenceApplicationError> {
+        Ok(self
+            .repository
+            .renewal_status(self.config.relying_service_audience(), reference)
+            .await?)
+    }
+
     pub(crate) async fn redeem(
         &self,
         request: RedemptionRequest,
         now: u64,
+        action: ProtectedActionType,
     ) -> Result<RedemptionRecord, ReferenceApplicationError> {
         let gate_pass = verify_gate_pass(&request.gate_pass, &self.trusted_authority_keys)?;
+        if gate_pass.protected_action_type() != action.id() {
+            return Err(ReferenceApplicationError::ActionBindingConflict);
+        }
         let dpop = verify_dpop(&request.dpop_proof, &request.gate_pass)?;
         validate_redemption_binding(RedemptionBindingInput {
             trusted_issuer: self.config.trusted_authority().issuer(),
             expected_audience: self.config.relying_service_audience(),
             expected_action_reference: &request.action_reference,
-            redemption_url: self.config.redemption_url(),
+            redemption_url: self.config.redemption_url(action)?,
             now,
             gate_pass_issuer: gate_pass.issuer(),
             gate_pass_audience: gate_pass.audience(),
@@ -124,6 +153,7 @@ impl ReferenceApplication {
             .repository
             .redeem(ValidatedRedemption {
                 issuer: gate_pass.issuer(),
+                challenge_id: gate_pass.challenge_id(),
                 pass_id: gate_pass.pass_id(),
                 audience: gate_pass.audience(),
                 action_reference: gate_pass.action_reference(),
@@ -156,6 +186,11 @@ impl ReferenceApplication {
             return Ok(ActionProcessingOutcome::NoWork);
         };
         let maybe_executor = self.config.maybe_account_creation_executor().cloned();
+        if action.policy == ActionPolicy::SubscriptionRenewalV1
+            && !matches!(maybe_executor, Some(AccountCreationExecutor::Signup { .. }))
+        {
+            return Err(ReferenceApplicationError::ExecutionUnavailable);
+        }
         let maybe_failure = match maybe_executor {
             None => return Err(ReferenceApplicationError::ExecutionUnavailable),
             Some(AccountCreationExecutor::Succeed) => None,
@@ -165,14 +200,28 @@ impl ReferenceApplication {
                 secret,
                 client,
             }) => {
-                let response = client
-                    .post(endpoint.as_str())
+                let request = match action.policy {
+                    ActionPolicy::SubscriptionRenewalV1 => client
+                        .post(self.config.renewal_callback()?)
+                        .json(&RenewalDelivery {
+                            action_reference: action.action_reference.clone(),
+                            claimant_key_thumbprint: action.claimant_jkt.clone(),
+                            redemption_id: action.redemption_id.clone(),
+                            accepted_at_unix_seconds: action.accepted_at_unix_seconds,
+                            policy_id: action.policy.id(),
+                            environment: "regtest",
+                        }),
+                    ActionPolicy::AccountCreationStandardV1 => {
+                        client.post(endpoint.as_str()).json(&serde_json::json!({
+                            "actionReference": action.action_reference,
+                            "claimantKeyThumbprint": action.claimant_jkt,
+                        }))
+                    }
+                    _ => return Err(ReferenceApplicationError::ActionBindingConflict),
+                };
+                let response = request
                     .bearer_auth(secret)
                     .header("Idempotency-Key", &action.action_reference)
-                    .json(&serde_json::json!({
-                        "actionReference": action.action_reference,
-                        "claimantKeyThumbprint": action.claimant_jkt,
-                    }))
                     .send()
                     .await;
                 match response {
@@ -221,7 +270,7 @@ impl ReferenceApplication {
         let completed_at = current_unix_seconds()?;
         let record = self
             .repository
-            .complete_account_creation(worker_id.as_str(), &action, completed_at)
+            .complete_action(worker_id.as_str(), &action, completed_at)
             .await?;
         Ok(ActionProcessingOutcome::Succeeded {
             redemption_id: record.redemption_id,
@@ -233,12 +282,13 @@ impl ReferenceApplication {
         action_reference: &str,
         compact_proof: &str,
         now: u64,
+        action: ProtectedActionType,
     ) -> Result<RedemptionRecord, ReferenceApplicationError> {
         let proof = verify_outcome_proof(compact_proof)
             .map_err(|_| ReferenceApplicationError::InvalidOutcomeProof)?;
         if proof.action_reference() != action_reference
             || proof.http_method() != "GET"
-            || proof.http_uri() != self.config.outcome_lookup_url(action_reference)
+            || proof.http_uri() != self.config.outcome_lookup_url(action, action_reference)?
         {
             return Err(ReferenceApplicationError::WrongOutcomeProofRequest);
         }
@@ -256,7 +306,8 @@ impl ReferenceApplication {
             }
             Err(error) => return Err(error.into()),
         };
-        if binding.claimant_jkt != proof.claimant_jkt()
+        if binding.protected_action_type != action.id()
+            || binding.claimant_jkt != proof.claimant_jkt()
             || now >= binding.public_lookup_expires_at_unix_seconds
         {
             return Err(ReferenceApplicationError::OutcomeUnavailable);

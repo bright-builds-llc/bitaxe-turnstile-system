@@ -110,7 +110,8 @@
       "bunTests": [],
       "browser": false,
       "vectors": [
-        "conformance/bwg-0.1/crypto-vectors.json"
+        "conformance/bwg-0.1/crypto-vectors.json",
+        "conformance/bwg-0.1/subscription-renewal-v1.json"
       ],
       "rustTests": [
         "account_creation_challenge",

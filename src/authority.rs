@@ -157,6 +157,11 @@ impl ServiceCredential {
             .map_err(|_| AuthorityConfigError::InvalidClientId)?;
         let secret = ServiceSecret::try_from(secret.to_owned())
             .map_err(|_| AuthorityConfigError::InvalidServiceSecret)?;
+        if environment == DeploymentEnvironment::Production
+            && allowed_policies.contains(&ActionPolicy::SubscriptionRenewalV1)
+        {
+            return Err(AuthorityConfigError::InvalidEnvironment);
+        }
         if allowed_policies.is_empty() {
             return Err(AuthorityConfigError::MissingPolicyScope);
         }
@@ -226,7 +231,10 @@ impl Config {
 
         let authority_keys = public.authority_keys().clone();
         let work_session_url_template = public.work_session_url_template();
-        let descriptor = public.descriptor();
+        let renewal_enabled = credentials
+            .iter()
+            .any(|credential| credential.permits(ActionPolicy::SubscriptionRenewalV1));
+        let descriptor = public.descriptor(renewal_enabled);
         let jwks = descriptor.jwks();
         Ok(Self {
             credentials: credentials.into(),

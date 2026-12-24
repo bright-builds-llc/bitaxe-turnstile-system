@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     authority::{CLIENT_ID_HEADER, ChallengeOverridesRequest, CreateChallengeRequest},
-    challenge::{ActionPolicy, WorkChallengeDescriptor},
+    challenge::{ActionPolicy, ProtectedActionType, WorkChallengeDescriptor},
     crypto_profile::{AuthorityJwkWire, AuthorityKeySet},
     redemption::{RedemptionRecord, RedemptionRequest},
     service_auth::{ServiceClientId, ServiceSecret},
@@ -25,6 +25,10 @@ pub use crate::reference_application::{
 
 /// Claimant-signed proof header required for read-only outcome lookup.
 pub const CLAIMANT_PROOF_HEADER: &str = "bwg-claimant-proof";
+
+mod renewal;
+use renewal::{RenewalConfig, create_renewal_challenge, renewal_status};
+pub(crate) use renewal::{RenewalDelivery, RenewalStatus};
 
 #[cfg(test)]
 mod tests;
@@ -64,7 +68,7 @@ impl TrustedAuthority {
     }
 }
 
-/// Server-only configuration for the reference account-creation integration.
+/// Server-only configuration for signup and optional isolated renewals.
 #[derive(Clone)]
 pub struct Config {
     authority_base_url: AuthorityEndpointUrl,
@@ -73,6 +77,7 @@ pub struct Config {
     trusted_authority: TrustedAuthority,
     relying_service_audience: HttpsUrl,
     redemption_url: AuthorityEndpointUrl,
+    maybe_renewal: Option<RenewalConfig>,
     maybe_account_creation_executor: Option<AccountCreationExecutor>,
     outcome_lookup_window_seconds: u64,
     maybe_expected_hashes_override: Option<u64>,
@@ -100,6 +105,7 @@ impl Config {
             redemption_url: AuthorityEndpointUrl::try_from(redemption_url.into())
                 .map_err(|_| ReferenceConfigError::InvalidRedemptionUrl)?,
             trusted_authority,
+            maybe_renewal: None,
             maybe_account_creation_executor: None,
             outcome_lookup_window_seconds: 24 * 60 * 60,
             maybe_expected_hashes_override: None,
@@ -124,8 +130,18 @@ impl Config {
         self.relying_service_audience.as_str()
     }
 
-    pub(crate) fn redemption_url(&self) -> &str {
-        self.redemption_url.as_str()
+    pub(crate) fn redemption_url(
+        &self,
+        action: ProtectedActionType,
+    ) -> Result<&str, ReferenceApplicationError> {
+        match action {
+            ProtectedActionType::AccountCreation => Ok(self.redemption_url.as_str()),
+            ProtectedActionType::SubscriptionRenewal => self
+                .maybe_renewal
+                .as_ref()
+                .map(|renewal| renewal.redemption_url.as_str())
+                .ok_or(ReferenceApplicationError::ExecutionUnavailable),
+        }
     }
 
     /// Deliver the redeemed action to the private management listener.
@@ -175,13 +191,14 @@ impl Config {
         self.maybe_account_creation_executor.as_ref()
     }
 
-    pub(crate) fn outcome_lookup_url(&self, action_reference: &str) -> String {
-        let base = self
-            .redemption_url
-            .as_str()
-            .strip_suffix("/redeem")
-            .unwrap_or(self.redemption_url.as_str());
-        format!("{base}/outcomes/{action_reference}")
+    pub(crate) fn outcome_lookup_url(
+        &self,
+        action: ProtectedActionType,
+        action_reference: &str,
+    ) -> Result<String, ReferenceApplicationError> {
+        let redemption = self.redemption_url(action)?;
+        let base = redemption.strip_suffix("/redeem").unwrap_or(redemption);
+        Ok(format!("{base}/outcomes/{action_reference}"))
     }
 
     /// Overrides the claimant-facing Outcome Lookup retention window.
@@ -235,9 +252,22 @@ struct BrowserChallengeRequest {
     claimant_key: String,
 }
 
-/// Builds the browser-facing reference account-creation interface.
+/// Builds the reference service. Expose only browser routes at the public proxy.
 pub fn router(application: ReferenceApplication) -> Router {
     Router::new()
+        .route(
+            "/subscription-renewal/challenge",
+            post(create_renewal_challenge),
+        )
+        .route("/subscription-renewal/status", post(renewal_status))
+        .route(
+            "/subscription-renewal/redeem",
+            post(renewal::redeem_renewal),
+        )
+        .route(
+            "/subscription-renewal/outcomes/{action_reference}",
+            get(renewal::lookup_renewal),
+        )
         .route(
             "/account-creation/challenge",
             post(create_account_challenge),
@@ -258,6 +288,21 @@ async fn lookup_account_creation_outcome(
     Path(action_reference): Path<String>,
     headers: HeaderMap,
 ) -> Result<Json<RedemptionRecord>, ReferenceServiceError> {
+    lookup_outcome(
+        state,
+        action_reference,
+        headers,
+        ProtectedActionType::AccountCreation,
+    )
+    .await
+}
+
+async fn lookup_outcome(
+    state: ReferenceServiceState,
+    action_reference: String,
+    headers: HeaderMap,
+    action: ProtectedActionType,
+) -> Result<Json<RedemptionRecord>, ReferenceServiceError> {
     let compact_proof = headers
         .get(CLAIMANT_PROOF_HEADER)
         .and_then(|value| value.to_str().ok())
@@ -269,7 +314,7 @@ async fn lookup_account_creation_outcome(
     Ok(Json(
         state
             .application
-            .outcome(&action_reference, compact_proof, now)
+            .outcome(&action_reference, compact_proof, now, action)
             .await?,
     ))
 }
@@ -282,7 +327,12 @@ async fn redeem_account_creation(
         .elapsed()
         .map_err(|_| ReferenceServiceError::InternalTime)?
         .as_secs();
-    Ok(Json(state.application.redeem(request, now).await?))
+    Ok(Json(
+        state
+            .application
+            .redeem(request, now, ProtectedActionType::AccountCreation)
+            .await?,
+    ))
 }
 
 async fn create_account_challenge(
@@ -294,15 +344,37 @@ async fn create_account_challenge(
         .elapsed()
         .map_err(|_| ReferenceServiceError::InternalTime)?
         .as_secs();
+    create_challenge(
+        state,
+        action_reference,
+        request.claimant_key,
+        now,
+        ActionPolicy::AccountCreationStandardV1,
+    )
+    .await
+}
+
+async fn create_challenge(
+    state: ReferenceServiceState,
+    action_reference: String,
+    claimant_key: String,
+    created_at: u64,
+    policy: ActionPolicy,
+) -> Result<(StatusCode, Json<WorkChallengeDescriptor>), ReferenceServiceError> {
     state
         .application
-        .insert_protected_action(&action_reference, &request.claimant_key, now)
+        .insert_protected_action(&action_reference, &claimant_key, created_at, policy)
         .await?;
     let authority_request = CreateChallengeRequest {
-        action_policy: ActionPolicy::ACCOUNT_CREATION_STANDARD_V1.to_owned(),
+        action_policy: policy.id().to_owned(),
         action_reference,
-        claimant_key: request.claimant_key,
-        maybe_overrides: state.application.config.maybe_challenge_overrides(),
+        claimant_key,
+        maybe_overrides: match policy {
+            ActionPolicy::AccountCreationStandardV1 => {
+                state.application.config.maybe_challenge_overrides()
+            }
+            _ => None,
+        },
     };
     let response = state
         .http_client
@@ -344,10 +416,22 @@ async fn create_account_challenge(
         ReferenceServiceError::InvalidAuthorityResponse
     })?;
 
+    if policy == ActionPolicy::SubscriptionRenewalV1 {
+        state
+            .application
+            .config
+            .check_renewal_descriptor(&authority_request, &descriptor)?;
+        state
+            .application
+            .bind_renewal(descriptor.action_reference(), descriptor.challenge_id())
+            .await?;
+    }
     Ok((StatusCode::CREATED, Json(descriptor)))
 }
 
 enum ReferenceServiceError {
+    PrivateRequestDenied,
+    InvalidRenewal,
     AuthorityUnavailable,
     AuthorityRejected,
     InvalidAuthorityResponse,
@@ -365,6 +449,8 @@ impl From<ReferenceApplicationError> for ReferenceServiceError {
 impl IntoResponse for ReferenceServiceError {
     fn into_response(self) -> Response {
         let (status, code) = match self {
+            Self::PrivateRequestDenied => (StatusCode::UNAUTHORIZED, "private_request_denied"),
+            Self::InvalidRenewal => (StatusCode::BAD_REQUEST, "invalid_renewal"),
             Self::AuthorityUnavailable | Self::InvalidAuthorityResponse => {
                 (StatusCode::BAD_GATEWAY, "authority_unavailable")
             }

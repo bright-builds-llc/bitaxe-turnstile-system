@@ -462,6 +462,85 @@
         }
       }
     },
+    "/subscription-renewal/challenge": {
+      "post": {
+        "summary": "Private management request for a dedicated regtest renewal",
+        "description": "An authenticated intent authorizes one challenge. Admit an intent within 30 seconds of creation. Never proxy this route to browsers. Policy v1 earns 30 days per account for 70368744177664 expected hashes, with 7 days of grace. The signed offer requires an isolated 9790/210 basis point regtest split.",
+        "security": [{ "ManagementBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RenewalIntent" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Bound renewal challenge",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/WorkChallenge" } } }
+          },
+          "400": { "description": "Invalid intent, policy, age or environment" },
+          "401": { "description": "Untrusted caller, duplicate reference or disabled starts" }
+        }
+      }
+    },
+    "/subscription-renewal/status": {
+      "post": {
+        "summary": "Reconcile consumption on the private management channel",
+        "description": "Consumed includes the original callback fields even after delivery retries exhaust. Expired permanently closes an unspent intent at 1020 seconds from creation. Unknown alone is not evidence of expiry.",
+        "security": [{ "ManagementBearer": [] }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": {
+            "type": "object", "additionalProperties": false, "required": ["actionReference"],
+            "properties": { "actionReference": { "$ref": "#/components/schemas/RenewalReference" } }
+          } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Renewal consumption state",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RenewalStatus" } } }
+          },
+          "401": { "description": "Untrusted caller or disabled receiver" }
+        }
+      }
+    },
+    "/subscription-renewal/redeem": {
+      "post": {
+        "summary": "Consume one renewal pass with a proof for this exact URL",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/RedemptionRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Durable Redemption Record and current outcome",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/RedemptionRecord" } }
+            }
+          },
+          "401": { "description": "Invalid, replayed, expired, or consumed authorization" }
+        }
+      }
+    },
+    "/subscription-renewal/outcomes/{action_reference}": {
+      "get": {
+        "summary": "Look up the result of one renewal with a fresh claimant proof",
+        "parameters": [
+          { "$ref": "#/components/parameters/ActionReference" },
+          { "$ref": "#/components/parameters/ClaimantProof" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing Redemption Record and outcome",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/RedemptionRecord" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/InvalidClaimantProof" },
+          "404": { "description": "Unknown, key-mismatched, or publicly expired outcome" }
+        }
+      }
+    },
     "/.well-known/pow-gate-configuration": {
       "get": {
         "summary": "Discover Authority metadata without granting trust",
@@ -477,6 +556,7 @@
   },
   "components": {
     "securitySchemes": {
+      "ManagementBearer": { "type": "http", "scheme": "bearer" },
       "ServiceCredential": {
         "type": "http",
         "scheme": "bearer"
@@ -802,6 +882,17 @@
         }
       },
       "GatePassClaims": {
+        "oneOf": [
+          { "properties": {
+            "protected_action_type": { "const": "account_creation" },
+            "action_policy": { "enum": ["account-creation.light.v1", "account-creation.standard.v1", "account-creation.elevated.v1"] }
+          } },
+          { "properties": {
+            "protected_action_type": { "const": "subscription_renewal" },
+            "action_policy": { "const": "subscription_renewal_v1" },
+            "action_reference": { "$ref": "#/components/schemas/RenewalReference" }
+          } }
+        ],
         "type": "object",
         "additionalProperties": false,
         "required": [
@@ -815,7 +906,7 @@
           "exp": { "type": "integer" },
           "jti": { "type": "string" },
           "challenge_id": { "type": "string" },
-          "protected_action_type": { "const": "account_creation" },
+          "protected_action_type": { "enum": ["account_creation", "subscription_renewal"] },
           "action_reference": { "type": "string" },
           "action_policy": { "type": "string" },
           "cnf": {
@@ -998,6 +1089,47 @@
           { "type": "object", "additionalProperties": false, "required": ["status"], "properties": { "status": { "const": "failed" } } }
         ]
       },
+      "RenewalReference": { "type": "string", "pattern": "^renewal_[0-9a-f]{32}$" },
+      "RenewalIntent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["actionReference", "claimantKey", "createdAtUnixSeconds", "policyId", "environment"],
+        "properties": {
+          "actionReference": { "$ref": "#/components/schemas/RenewalReference" },
+          "claimantKey": { "type": "string", "description": "Serialized public P-256 JWK" },
+          "createdAtUnixSeconds": { "type": "integer", "minimum": 1 },
+          "policyId": { "const": "subscription_renewal_v1" },
+          "environment": { "const": "regtest" }
+        }
+      },
+      "RenewalDelivery": {
+        "type": "object",
+        "description": "POST to the private management /api/internal/renewals callback with ManagementBearer and Idempotency-Key equal to actionReference. Acknowledge with HTTP 2xx and accepted true.",
+        "required": ["actionReference", "claimantKeyThumbprint", "redemptionId", "acceptedAtUnixSeconds", "policyId", "environment"],
+        "properties": {
+          "actionReference": { "$ref": "#/components/schemas/RenewalReference" },
+          "claimantKeyThumbprint": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+          "redemptionId": { "type": "string", "pattern": "^redemption_[0-9a-f]{32}$" },
+          "acceptedAtUnixSeconds": { "type": "integer", "minimum": 1 },
+          "policyId": { "const": "subscription_renewal_v1" },
+          "environment": { "const": "regtest" }
+        }
+      },
+      "RenewalStatus": {
+        "oneOf": [
+          {
+            "type": "object", "additionalProperties": false, "required": ["state"],
+            "properties": { "state": { "enum": ["pending", "expired", "unknown"] } }
+          },
+          {
+            "allOf": [
+              { "$ref": "#/components/schemas/RenewalDelivery" },
+              { "type": "object", "required": ["state"], "properties": { "state": { "const": "consumed" } } }
+            ],
+            "unevaluatedProperties": false
+          }
+        ]
+      },
       "RedemptionRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -1029,9 +1161,10 @@
             "properties": {
               "status": { "const": "succeeded" },
               "result": {
-                "type": "object",
-                "required": ["account_id"],
-                "properties": { "account_id": { "type": "string" } }
+                "oneOf": [
+                  { "type": "object", "additionalProperties": false, "required": ["account_id"], "properties": { "account_id": { "type": "string" } } },
+                  { "type": "object", "additionalProperties": false, "required": ["subscription_renewed"], "properties": { "subscription_renewed": { "const": true } } }
+                ]
               }
             }
           },

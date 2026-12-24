@@ -1,0 +1,34 @@
+{
+  "request": {
+    "actionReference": "renewal_0123456789abcdef0123456789abcdef",
+    "claimantKey": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"l8tFrhx-34tV3hRICRDY9zCkDlpBhF42UQUfWVAWBFs\",\"y\":\"9VE4jf_Ok_o64zbTTlcuNJajHmt6v9TDVrU0CdvGRDA\"}",
+    "createdAtUnixSeconds": 1700000000,
+    "policyId": "subscription_renewal_v1",
+    "environment": "regtest"
+  },
+  "protected_action_type": "subscription_renewal",
+  "expected_hashes": "70368744177664",
+  "challenge_ttl_seconds": 900,
+  "pass_ttl_seconds": 120,
+  "service_days": 30,
+  "grace_days": 7,
+  "selected_destination_basis_points": 9790,
+  "service_fee_basis_points": 210,
+  "pool_fee_basis_points": 0,
+  "delivery": {
+    "actionReference": "renewal_0123456789abcdef0123456789abcdef",
+    "claimantKeyThumbprint": "0ZcOCORZNYy-DWpqq30jZyJGHTN0d2HglBV3uiguA4I",
+    "redemptionId": "redemption_0123456789abcdef0123456789abcdef",
+    "acceptedAtUnixSeconds": 1700000100,
+    "policyId": "subscription_renewal_v1",
+    "environment": "regtest"
+  },
+  "invalid_requests": [
+    { "policyId": "account-creation.elevated.v1" },
+    { "environment": "mainnet" },
+    { "actionReference": "action_0123456789abcdef0123456789abcdef" },
+    { "createdAtUnixSeconds": 1699999969 },
+    { "serviceDays": 60 },
+    { "expectedHashes": "1" }
+  ]
+}

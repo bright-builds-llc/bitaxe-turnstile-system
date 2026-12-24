@@ -280,3 +280,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod renewal_tests;

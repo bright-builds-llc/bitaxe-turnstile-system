@@ -13,6 +13,10 @@ use super::{
 };
 use crate::redemption::{ProtectedActionOutcome, ProtectedActionResult, RedemptionRecord};
 
+mod renewal;
+
+use crate::{challenge::ActionPolicy, reference_service::RenewalStatus};
+
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations/relying_service");
 
 pub(crate) struct PostgresReferenceRepository {
@@ -143,6 +147,10 @@ impl ReferenceRepository for PostgresReferenceRepository {
             return Err(ReferencePersistenceError::ActionBindingConflict);
         }
 
+        if action_policy == ActionPolicy::SUBSCRIPTION_RENEWAL_V1 {
+            renewal::validate_renewal(&action, &redemption)?;
+        }
+
         sqlx::query("DELETE FROM relying_service.dpop_proofs WHERE expires_at_unix_seconds < $1")
             .bind(to_i64(redemption.accepted_at_unix_seconds)?)
             .execute(&mut *transaction)
@@ -259,6 +267,12 @@ impl ReferenceRepository for PostgresReferenceRepository {
             .execute(&mut *transaction)
             .await?;
         let action = ClaimedAction {
+            policy: ActionPolicy::parse(&row.try_get::<String, _>("action_policy")?)
+                .map_err(|_| ReferencePersistenceError::InvalidPersistedData)?,
+            accepted_at_unix_seconds: u64::try_from(
+                row.try_get::<i64, _>("accepted_at_unix_seconds")?,
+            )
+            .map_err(|_| ReferencePersistenceError::InvalidPersistedData)?,
             claimant_jkt: row.try_get("claimant_jkt")?,
             redemption_id,
             action_reference: row.try_get("action_reference")?,
@@ -273,7 +287,33 @@ impl ReferenceRepository for PostgresReferenceRepository {
         Ok(Some(action))
     }
 
-    async fn complete_account_creation(
+    async fn bind_renewal(
+        &self,
+        audience: &str,
+        reference: &str,
+        challenge_id: &str,
+    ) -> Result<(), ReferencePersistenceError> {
+        let updated = sqlx::query(include_str!("postgres/queries/bind_renewal.sql"))
+            .bind(audience)
+            .bind(reference)
+            .bind(challenge_id)
+            .execute(&self.pool)
+            .await?;
+        if updated.rows_affected() != 1 {
+            return Err(ReferencePersistenceError::ActionBindingConflict);
+        }
+        Ok(())
+    }
+
+    async fn renewal_status(
+        &self,
+        audience: &str,
+        reference: &str,
+    ) -> Result<RenewalStatus, ReferencePersistenceError> {
+        self.lookup_renewal(audience, reference).await
+    }
+
+    async fn complete_action(
         &self,
         worker_id: &str,
         action: &ClaimedAction,
@@ -288,21 +328,28 @@ impl ReferenceRepository for PostgresReferenceRepository {
         if completion.rows_affected() != 1 {
             return Err(ReferencePersistenceError::LostExecutionLease);
         }
-        let proposed_account_id = format!("account_{}", Uuid::new_v4().simple());
-        sqlx::query(include_str!(
-            "postgres/queries/insert_reference_account.sql"
-        ))
-        .bind(&proposed_account_id)
-        .bind(&action.action_reference)
-        .execute(&mut *transaction)
-        .await?;
-        let account_id = sqlx::query_scalar::<_, String>(include_str!(
-            "postgres/queries/select_reference_account.sql"
-        ))
-        .bind(&action.action_reference)
-        .fetch_one(&mut *transaction)
-        .await?;
-        let safe_result = serde_json::to_value(ProtectedActionResult { account_id })
+        let result = if action.policy == ActionPolicy::SubscriptionRenewalV1 {
+            ProtectedActionResult::SubscriptionRenewed {
+                subscription_renewed: true,
+            }
+        } else {
+            let proposed_account_id = format!("account_{}", Uuid::new_v4().simple());
+            sqlx::query(include_str!(
+                "postgres/queries/insert_reference_account.sql"
+            ))
+            .bind(&proposed_account_id)
+            .bind(&action.action_reference)
+            .execute(&mut *transaction)
+            .await?;
+            let account_id = sqlx::query_scalar::<_, String>(include_str!(
+                "postgres/queries/select_reference_account.sql"
+            ))
+            .bind(&action.action_reference)
+            .fetch_one(&mut *transaction)
+            .await?;
+            ProtectedActionResult::AccountCreated { account_id }
+        };
+        let safe_result = serde_json::to_value(result)
             .map_err(|_| ReferencePersistenceError::InvalidPersistedData)?;
         let outcome = sqlx::query(include_str!("postgres/queries/complete_action_outcome.sql"))
             .bind(&action.redemption_id)
@@ -405,6 +452,7 @@ impl ReferenceRepository for PostgresReferenceRepository {
             return Err(ReferencePersistenceError::UnknownProtectedAction);
         };
         Ok(OutcomeBinding {
+            protected_action_type: row.try_get("protected_action_type")?,
             redemption_id: row.try_get("redemption_id")?,
             claimant_jkt: row.try_get("claimant_jkt")?,
             public_lookup_expires_at_unix_seconds: u64::try_from(

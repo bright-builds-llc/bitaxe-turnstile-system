@@ -480,6 +480,19 @@ fn is_false(value: &bool) -> bool {
 }
 
 fn validate_claims(claims: &PoolOfferSetClaims) -> Result<(), PoolOfferError> {
+    if claims.action_policy == ActionPolicy::SUBSCRIPTION_RENEWAL_V1 {
+        let [offer] = claims.offers.as_slice() else {
+            return Err(PoolOfferError::InvalidPoolOfferClaims);
+        };
+        if !offer.offer_id.starts_with("hydrapool_regtest_")
+            || !offer.endpoint.starts_with("stratum+ssl://")
+            || offer.reward_policy.pool_fee_basis_points != 0
+            || offer.reward_policy.service_fee_basis_points != 210
+            || offer.reward_policy.selected_destination_basis_points != 9790
+        {
+            return Err(PoolOfferError::InvalidPoolOfferClaims);
+        }
+    }
     if HttpsUrl::try_from(claims.iss.clone()).is_err()
         || ChallengeId::try_from(claims.challenge_id.clone()).is_err()
         || ActionPolicy::parse(&claims.action_policy).is_err()

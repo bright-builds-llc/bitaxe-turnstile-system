@@ -39,3 +39,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     println!("Queued one synthetic regtest threshold event after verified CPU work.");
     Ok(())
 }
+
+/// Exercise the delivery path in a disposable local test cluster only. This test is
+/// absent from all binaries. Its synthetic event is never evidence of earned work.
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires the disposable loopback subscription rehearsal"]
+async fn simulated_delivery() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Arrange
+    if env::var("BWG_SPLIT_NETWORK")? != "regtest" {
+        return Err("requires isolated regtest".into());
+    }
+    let port: u16 = env::var("BWG_TEST_PORT")?.parse()?;
+    let test_id = uuid::Uuid::parse_str(&env::var("BWG_TEST_ID")?)?.simple();
+    let database = format!("postgres://m3_{test_id}@127.0.0.1:{port}/m3_{test_id}_adapter");
+    let challenge = env::var("BWG_TEST_CHALLENGE")?;
+    let pool = PgPool::connect(&database).await?;
+    let outbox = PostgresAcceptedWorkOutbox::connect(&database).await?;
+
+    // Act
+    let before = synthetic::delivery_evidence(&pool, &challenge).await?;
+    assert_eq!(before["realAcknowledged"], 1);
+    assert_eq!(before["syntheticAcknowledged"], 0);
+    let queued = synthetic::queue(&pool, &outbox, &challenge).await?;
+
+    // Assert
+    assert!(queued);
+    Ok(())
+}

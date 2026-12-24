@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Renew your fleet · Bitcoin Work Gate</title>
+    <style>
+      :root { color-scheme: dark; font: 1rem/1.55 system-ui,sans-serif; background:#0b1520; color:#e7f0f9 }
+      main { margin: 3rem auto; max-width: 42rem; padding-inline: 1rem }
+      h1 { margin: .6rem 0; line-height: 1.15 }
+      a, strong { color: #83ebcd }
+      #renewal-dates { font-variant-numeric: tabular-nums; padding: 1rem; background: #162838; border-radius: .6rem }
+      input, button { font:inherit; padding:.7rem; margin:.4rem 0; border:1px solid #6596aa; border-radius:.5rem }
+      input { display:block; box-sizing:border-box; width:100% }
+      button { color:#071920; background:#83ebcd; font-weight:650; cursor:pointer }
+      button:disabled { opacity:.6; cursor:default }
+      [hidden] { display:none }
+    </style>
+    <script type="application/json" id="bwg-reference-config">null</script>
+  </head>
+  <body>
+    <main>
+      <a href="/">← Your fleet</a>
+      <h1>Renew your whole account</h1>
+      <p>One worker earns <strong>30 days</strong> for all paired miners. Early renewal keeps your remaining days.
+        After expiry the term starts when Gate accepts your proof. You have seven days of grace before monitoring pauses.</p>
+      <p id="renewal-dates" role="status">Checking your subscription…</p>
+      <p><strong>Private regtest only.</strong> The 97.9% and 2.1% destinations are for testing.
+        No block submission, payment or transferable credit. Only verified shares count toward 70,368,744,177,664 expected hashes.</p>
+      <p>Allow about one to three minutes of hashing at 0.4–1.2 TH/s. The time varies with the worker and share arrivals.
+        Startup and cooldown take extra time. Cancel to stop without credit. Keep this tab open until restoration.
+        The 60-second work lease expires if renewal stops.</p>
+      <label for="payout-address">Your regtest destination (bcrt1)</label>
+      <input id="payout-address" autocomplete="off" spellcheck="false" />
+      <button id="connect-bitaxe" type="button" disabled>Connect Bitaxe over USB</button>
+      <p id="connect-status" role="status"></p>
+      <bwg-work-gate presentation="inline"></bwg-work-gate>
+      <p><a href="/">Check renewal status and receipts</a> ·
+        <a href="https://github.com/bright-builds-llc/bitaxe-turnstile-system" rel="noreferrer">Gate source</a></p>
+    </main>
+    <script type="module" src="../dist/reference-page/reference-account-page-entry.js"></script>
+  </body>
+</html>

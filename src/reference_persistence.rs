@@ -19,6 +19,7 @@ pub(crate) struct NewProtectedAction<'a> {
 
 pub(crate) struct ValidatedRedemption<'a> {
     pub issuer: &'a str,
+    pub challenge_id: &'a str,
     pub pass_id: &'a str,
     pub audience: &'a str,
     pub action_reference: &'a str,
@@ -33,6 +34,8 @@ pub(crate) struct ValidatedRedemption<'a> {
 }
 
 pub(crate) struct ClaimedAction {
+    pub policy: crate::challenge::ActionPolicy,
+    pub accepted_at_unix_seconds: u64,
     pub claimant_jkt: String,
     pub redemption_id: String,
     pub action_reference: String,
@@ -41,6 +44,7 @@ pub(crate) struct ClaimedAction {
 }
 
 pub(crate) struct OutcomeBinding {
+    pub protected_action_type: String,
     pub redemption_id: String,
     pub claimant_jkt: String,
     pub public_lookup_expires_at_unix_seconds: u64,
@@ -76,7 +80,20 @@ pub(crate) trait ReferenceRepository: Send + Sync {
         lease_expires_at: u64,
     ) -> Result<Option<ClaimedAction>, ReferencePersistenceError>;
 
-    async fn complete_account_creation(
+    async fn bind_renewal(
+        &self,
+        audience: &str,
+        reference: &str,
+        challenge_id: &str,
+    ) -> Result<(), ReferencePersistenceError>;
+
+    async fn renewal_status(
+        &self,
+        audience: &str,
+        reference: &str,
+    ) -> Result<crate::reference_service::RenewalStatus, ReferencePersistenceError>;
+
+    async fn complete_action(
         &self,
         worker_id: &str,
         action: &ClaimedAction,

@@ -425,7 +425,9 @@ impl GatePassClaims {
             || self.aud.is_empty()
             || self.jti.is_empty()
             || self.challenge_id.is_empty()
-            || self.protected_action_type.is_empty()
+            || !crate::challenge::ActionPolicy::parse(&self.action_policy).is_ok_and(|policy| {
+                policy.protected_action_type().id() == self.protected_action_type
+            })
             || self.action_reference.is_empty()
             || self.action_policy.is_empty()
             || self.cnf.jkt.is_empty()

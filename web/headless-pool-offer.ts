@@ -423,3 +423,8 @@ function decodeBase64Url(value: string): Uint8Array {
     .padEnd(Math.ceil(value.length / 4) * 4, "=");
   return Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
 }
+
+/** The isolated fleet verifier accepts native regtest v0 key hashes only. */
+export function validRenewalDestination(address: string): boolean {
+  return /^bcrt1q[a-z0-9]{38}$/u.test(address) && validSegwitMainnet(address, "bcrt");
+}

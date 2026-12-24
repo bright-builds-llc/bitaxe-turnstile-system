@@ -33,6 +33,8 @@ mod governance;
 mod http_support;
 #[path = "support/postgres.rs"]
 mod postgres_support;
+#[path = "relying_service_persistence/renewal.rs"]
+mod renewal;
 
 use authority_key_support::authority_keys;
 use claimant_support::Claimant;
@@ -400,13 +402,17 @@ async fn create_pending_redemption() -> Result<PendingRedemption, Box<dyn Error>
 }
 
 fn authority_config() -> Result<authority::Config, Box<dyn Error>> {
+    authority_config_for(vec![ActionPolicy::AccountCreationStandardV1])
+}
+
+fn authority_config_for(policies: Vec<ActionPolicy>) -> Result<authority::Config, Box<dyn Error>> {
     let credential = ServiceCredential::new(
         CLIENT_ID,
         SERVICE_SECRET,
         DeploymentEnvironment::Development,
         RELYING_SERVICE_AUDIENCE.to_owned(),
         vec!["https://app.relying.example".to_owned()],
-        vec![ActionPolicy::AccountCreationStandardV1],
+        policies,
     )?;
     let public = AuthorityPublicConfig::new(
         AUTHORITY_ISSUER,

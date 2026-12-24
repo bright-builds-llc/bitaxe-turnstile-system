@@ -35,6 +35,23 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         (Err(env::VarError::NotPresent), Err(env::VarError::NotPresent)) => {}
         _ => return Err("configure both BWG_GRANT_URL and BWG_GRANT_SECRET".into()),
     }
+    if let Some(url) = env::var_os("BWG_RENEWAL_URL") {
+        if env::var("BWG_SPLIT_NETWORK")? != "regtest" {
+            return Err("renewal requires isolated regtest".into());
+        }
+        let starts = match env::var("BWG_RENEWAL_STARTS") {
+            Ok(value) if value == "1" => true,
+            Ok(value) if value == "0" => false,
+            Err(env::VarError::NotPresent) => false,
+            _ => return Err("BWG_RENEWAL_STARTS must be 0 or 1".into()),
+        };
+        config = config.with_regtest_renewals(
+            url.into_string().map_err(|_| "invalid renewal URL")?,
+            starts,
+        )?;
+    } else if env::var_os("BWG_RENEWAL_STARTS").is_some() {
+        return Err("configure BWG_RENEWAL_URL before enabling renewal".into());
+    }
     let maybe_window = env::var("BWG_OUTCOME_LOOKUP_WINDOW_SECONDS").ok();
     if let Some(window) = maybe_window {
         config = config.with_outcome_lookup_window_seconds(window.parse()?)?;

@@ -27,6 +27,13 @@ import {
 
 const repositoryRoot = resolve(import.meta.dir, "..");
 const PAGE_PATH = "/reference/account-creation.html";
+const RENEWAL_PAGE = "/reference/subscription-renewal.html";
+
+/** Private issuance and reconciliation are strictly loopback service calls. */
+export function publicRenewalRoute(pathname: string): boolean {
+  return /^\/subscription-renewal\/(redeem|outcomes\/renewal_[0-9a-f]{32})$/u.test(pathname);
+}
+
 const BUNDLE_PREFIX = "/dist/reference-page/";
 const CONFIG_PLACEHOLDER = '<script type="application/json" id="bwg-reference-config">null</script>';
 const authorityPaths = /^\/(v0|\.well-known)(\/|$)/u;
@@ -99,7 +106,7 @@ async function forward(service: string, request: Request, url: URL): Promise<Res
   const upstream = await fetch(`${service}${url.pathname}${url.search}`, {
     method: request.method,
     headers,
-    body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(),
+    body: ["GET", "HEAD"].includes(request.method) ? null : await request.arrayBuffer(),
     redirect: "manual",
   });
   return new Response(upstream.body, { status: upstream.status, headers: upstream.headers });
@@ -123,9 +130,13 @@ if (import.meta.main) {
   const gate = required("BWG_FRONT_GATE");
   const reference = required("BWG_FRONT_REFERENCE");
   const port = Number(required("BWG_FRONT_PORT"));
+  const config = await readFile(required("BWG_FRONT_PAGE_CONFIG_FILE"), "utf8");
+  const maybeRenewalPage = JSON.parse(config).maybeManagementRenewal === true
+    ? fillPageConfig(await readFile(resolve(repositoryRoot, "." + RENEWAL_PAGE), "utf8"), config)
+    : undefined;
   const page = fillPageConfig(
     await readFile(resolve(repositoryRoot, `.${PAGE_PATH}`), "utf8"),
-    await readFile(required("BWG_FRONT_PAGE_CONFIG_FILE"), "utf8"),
+    config,
   );
   const maybeProvenanceFile = process.env.BWG_FRONT_PROVENANCE_FILE;
   const checks: OperationalChecks = {
@@ -140,15 +151,15 @@ if (import.meta.main) {
     async fetch(request) {
       const url = new URL(request.url);
       if (authorityPaths.test(url.pathname)) return await forward(gate, request, url);
-      if (referencePaths.test(url.pathname)) return await forward(reference, request, url);
+      if (referencePaths.test(url.pathname) || (maybeRenewalPage && publicRenewalRoute(url.pathname))) return await forward(reference, request, url);
       if (request.method !== "GET" && request.method !== "HEAD") {
         return new Response("method not allowed", { status: 405 });
       }
       const maybeOperational = await operationalResponse(url.pathname, checks);
       if (maybeOperational) return maybeOperational;
       if (url.pathname === "/") return new Response(null, { status: 302, headers: { location: PAGE_PATH } });
-      if (url.pathname === PAGE_PATH) {
-        return new Response(page, {
+      if (url.pathname === PAGE_PATH || (maybeRenewalPage && url.pathname === RENEWAL_PAGE)) {
+        return new Response(url.pathname === PAGE_PATH ? page : maybeRenewalPage, {
           headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" },
         });
       }
